@@ -72,7 +72,7 @@ const payBadge = (s?: string | null) => {
 };
 
 const payText = (s?: string | null) => {
-  if (s === "paid") return "Lunas";
+  if (s === "paid") return "Sudah Dibayar";
   if (s === "partial") return "Sebagian";
   if (s === "pending") return "Belum bayar";
   return s || "-";
@@ -165,14 +165,35 @@ export default function CashierRecapPage() {
     };
   };
 
+  // Struk yang sudah dicetak berarti transaksi dianggap sudah dibayar.
+  // Pembayaran sebagian (partial) tidak diubah agar tetap terbaca Sebagian.
+  const markPrintedPaid = async (t: RecapTransaction) => {
+    if (t.payment_status === "paid" || t.payment_status === "partial") return;
+    try {
+      const res = await fetch(`/api/admin/bookings/${t.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ payment_status: "paid" }),
+      });
+      if (!res.ok) throw new Error("Gagal update status bayar");
+      setTransactions((prev) =>
+        prev.map((x) => (x.id === t.id ? { ...x, payment_status: "paid" } : x)),
+      );
+    } catch {
+      toast.error("Struk tercetak, status bayar gagal diubah ke Sudah Dibayar");
+    }
+  };
+
   const doPrint = (t: RecapTransaction) => {
     setPrintReceipt(receiptFromTransaction(t));
+    void markPrintedPaid(t);
     window.setTimeout(() => window.print(), 80);
   };
 
   const btPrint = async (t: RecapTransaction) => {
     try {
       await printReceiptBluetooth(receiptFromTransaction(t), settings);
+      await markPrintedPaid(t);
       toast.success("Struk terkirim ke printer Bluetooth");
     } catch (e: any) {
       toast.error(e?.message || "Gagal mencetak lewat Bluetooth");
