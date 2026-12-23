@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -8,7 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Bluetooth, Copy, Loader2, Minus, Pause, Play, Plus, Printer, QrCode, Search, Settings, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -115,6 +115,117 @@ interface Receipt {
   customer_name: string;
   payment_label: string;
   created_at?: string;
+}
+
+// Detail produk dari judul. Popover terkontrol dipakai, bukan Tooltip,
+// karena Tooltip Radix langsung menutup pada sentuhan tablet. Klik/tap
+// mengunci detail tetap terbuka (pinned), hover di laptop membuka
+// sementara, klik di luar atau Escape menutup.
+function ProductTitleDetail({ item, soldOut }: { item: CatalogItem; soldOut: boolean }) {
+  const [open, setOpen] = useState(false);
+  const [pinned, setPinned] = useState(false);
+  const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (closeTimer.current) clearTimeout(closeTimer.current);
+    };
+  }, []);
+
+  const cancelClose = () => {
+    if (closeTimer.current) {
+      clearTimeout(closeTimer.current);
+      closeTimer.current = null;
+    }
+  };
+
+  const scheduleClose = () => {
+    if (pinned) return;
+    cancelClose();
+    closeTimer.current = setTimeout(() => setOpen(false), 200);
+  };
+
+  const specEntries =
+    item.specifications && typeof item.specifications === "object"
+      ? Object.entries(item.specifications)
+          .filter(([, v]) => ["string", "number", "boolean"].includes(typeof v))
+          .slice(0, 4)
+      : [];
+
+  return (
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) {
+          setOpen(false);
+          setPinned(false);
+        }
+      }}
+    >
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          className="block w-full text-left cursor-pointer rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700"
+          aria-label={`Detail ${item.name}`}
+          aria-expanded={open}
+          onClick={() => {
+            cancelClose();
+            if (pinned) {
+              setPinned(false);
+              setOpen(false);
+            } else {
+              setPinned(true);
+              setOpen(true);
+            }
+          }}
+          onMouseEnter={() => {
+            cancelClose();
+            if (!pinned) setOpen(true);
+          }}
+          onMouseLeave={scheduleClose}
+          onFocus={() => {
+            cancelClose();
+            if (!pinned) setOpen(true);
+          }}
+        >
+          <span className="block text-sm font-medium text-stone-900 truncate underline decoration-dotted decoration-stone-300 underline-offset-2">{item.name}</span>
+        </button>
+      </PopoverTrigger>
+      <PopoverContent
+        side="top"
+        align="start"
+        className="bg-white text-stone-800 border-stone-200 shadow-xl w-60 sm:w-64 max-w-[85vw] p-2"
+        onMouseEnter={cancelClose}
+        onMouseLeave={scheduleClose}
+        onOpenAutoFocus={(e) => e.preventDefault()}
+      >
+        {item.image_url ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={item.image_url} alt={item.name} width={240} height={240} className="w-full aspect-square object-cover rounded-md mb-2" />
+        ) : (
+          <div className="w-full aspect-square rounded-md bg-stone-100 flex items-center justify-center text-[11px] text-stone-400 mb-2">Tidak ada foto</div>
+        )}
+        <p className="text-sm font-semibold text-stone-900">{item.name}</p>
+        {item.brand && <p className="text-[11px] text-stone-500">{item.brand}</p>}
+        <dl className="mt-2 space-y-1 text-xs">
+          <div className="flex justify-between gap-3"><dt className="text-stone-400">Harga</dt><dd className="font-medium text-right">{formatRp(item.unit_price)} / malam</dd></div>
+          <div className="flex justify-between gap-3"><dt className="text-stone-400">Stok</dt><dd className="font-medium text-right">{soldOut ? "Habis" : `${item.stock} unit`}</dd></div>
+          {item.category_name && <div className="flex justify-between gap-3"><dt className="text-stone-400">Kategori</dt><dd className="font-medium text-right">{item.category_name}</dd></div>}
+          {item.capacity && <div className="flex justify-between gap-3"><dt className="text-stone-400">Kapasitas</dt><dd className="font-medium text-right">{item.capacity}</dd></div>}
+          {!!item.weight_kg && <div className="flex justify-between gap-3"><dt className="text-stone-400">Berat</dt><dd className="font-medium text-right">{item.weight_kg} kg</dd></div>}
+          {item.dimensions && <div className="flex justify-between gap-3"><dt className="text-stone-400">Dimensi</dt><dd className="font-medium text-right">{item.dimensions}</dd></div>}
+          {item.material && <div className="flex justify-between gap-3"><dt className="text-stone-400">Material</dt><dd className="font-medium text-right">{item.material}</dd></div>}
+          {item.weather_rating && <div className="flex justify-between gap-3"><dt className="text-stone-400">Tahan cuaca</dt><dd className="font-medium text-right">{item.weather_rating}</dd></div>}
+          {specEntries.map(([key, value]) => (
+            <div key={key} className="flex justify-between gap-3"><dt className="text-stone-400">{key}</dt><dd className="font-medium text-right">{String(value)}</dd></div>
+          ))}
+        </dl>
+        {item.description && (
+          <p className="mt-2 text-[11px] leading-relaxed text-stone-600 [display:-webkit-box] [-webkit-line-clamp:4] [-webkit-box-orient:vertical] overflow-hidden">{item.description}</p>
+        )}
+      </PopoverContent>
+    </Popover>
+  );
 }
 
 export default function CashierPage() {
@@ -684,48 +795,10 @@ export default function CashierPage() {
                       {filteredCatalog.map((item) => {
                         const qty = cart[item.id] || 0;
                         const soldOut = item.stock <= 0 || !item.is_available;
-                        const specEntries =
-                          item.specifications && typeof item.specifications === "object"
-                            ? Object.entries(item.specifications)
-                                .filter(([, v]) => ["string", "number", "boolean"].includes(typeof v))
-                                .slice(0, 4)
-                            : [];
                         return (
                           <li key={item.id} className="rounded-lg border border-stone-100 px-3 py-3 flex items-center gap-3">
                             <div className="flex-1 min-w-0">
-                              <Tooltip>
-                                <TooltipTrigger asChild>
-                                  <button type="button" className="block w-full text-left cursor-pointer rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700" aria-label={`Detail ${item.name}`}>
-                                    <span className="block text-sm font-medium text-stone-900 truncate underline decoration-dotted decoration-stone-300 underline-offset-2">{item.name}</span>
-                                  </button>
-                                </TooltipTrigger>
-                                <TooltipContent side="top" className="bg-white text-stone-800 border border-stone-200 shadow-xl w-60 sm:w-64 max-w-[85vw] p-2">
-                                  {item.image_url ? (
-                                    // eslint-disable-next-line @next/next/no-img-element
-                                    <img src={item.image_url} alt={item.name} width={240} height={240} className="w-full aspect-square object-cover rounded-md mb-2" />
-                                  ) : (
-                                    <div className="w-full aspect-square rounded-md bg-stone-100 flex items-center justify-center text-[11px] text-stone-400 mb-2">Tidak ada foto</div>
-                                  )}
-                                  <p className="text-sm font-semibold text-stone-900">{item.name}</p>
-                                  {item.brand && <p className="text-[11px] text-stone-500">{item.brand}</p>}
-                                  <dl className="mt-2 space-y-1 text-xs">
-                                    <div className="flex justify-between gap-3"><dt className="text-stone-400">Harga</dt><dd className="font-medium text-right">{formatRp(item.unit_price)} / malam</dd></div>
-                                    <div className="flex justify-between gap-3"><dt className="text-stone-400">Stok</dt><dd className="font-medium text-right">{soldOut ? "Habis" : `${item.stock} unit`}</dd></div>
-                                    {item.category_name && <div className="flex justify-between gap-3"><dt className="text-stone-400">Kategori</dt><dd className="font-medium text-right">{item.category_name}</dd></div>}
-                                    {item.capacity && <div className="flex justify-between gap-3"><dt className="text-stone-400">Kapasitas</dt><dd className="font-medium text-right">{item.capacity}</dd></div>}
-                                    {!!item.weight_kg && <div className="flex justify-between gap-3"><dt className="text-stone-400">Berat</dt><dd className="font-medium text-right">{item.weight_kg} kg</dd></div>}
-                                    {item.dimensions && <div className="flex justify-between gap-3"><dt className="text-stone-400">Dimensi</dt><dd className="font-medium text-right">{item.dimensions}</dd></div>}
-                                    {item.material && <div className="flex justify-between gap-3"><dt className="text-stone-400">Material</dt><dd className="font-medium text-right">{item.material}</dd></div>}
-                                    {item.weather_rating && <div className="flex justify-between gap-3"><dt className="text-stone-400">Tahan cuaca</dt><dd className="font-medium text-right">{item.weather_rating}</dd></div>}
-                                    {specEntries.map(([key, value]) => (
-                                      <div key={key} className="flex justify-between gap-3"><dt className="text-stone-400">{key}</dt><dd className="font-medium text-right">{String(value)}</dd></div>
-                                    ))}
-                                  </dl>
-                                  {item.description && (
-                                    <p className="mt-2 text-[11px] leading-relaxed text-stone-600 [display:-webkit-box] [-webkit-line-clamp:4] [-webkit-box-orient:vertical] overflow-hidden">{item.description}</p>
-                                  )}
-                                </TooltipContent>
-                              </Tooltip>
+                              <ProductTitleDetail item={item} soldOut={soldOut} />
                               <p className="text-xs text-stone-500">{formatRp(item.unit_price)} / malam</p>
                             </div>
                             <Badge className={soldOut ? "bg-red-50 text-red-700 border border-red-200" : item.stock <= 3 ? "bg-amber-50 text-amber-700 border border-amber-200" : "bg-emerald-50 text-emerald-700 border border-emerald-200"}>
