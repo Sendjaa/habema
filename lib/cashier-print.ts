@@ -264,7 +264,19 @@ export function isBluetoothSupported(): boolean {
   return typeof navigator !== "undefined" && "bluetooth" in navigator;
 }
 
-async function findWritableCharacteristic(device: any): Promise<any> {
+// Koneksi persisten dalam satu sesi halaman: setelah printer dipilih
+// sekali, perangkat dan karakteristik tulisnya dipakai ulang untuk semua
+// cetak berikutnya tanpa dialog pilih perangkat lagi. Cache hanya hidup
+// selama halaman terbuka, itu batas keamanan Web Bluetooth.
+let cachedDevice: any = null;
+let cachedCharacteristic: any = null;
+
+function clearBluetoothCache() {
+  cachedDevice = null;
+  cachedCharacteristic = null;
+}
+
+async function enumerateWritableCharacteristic(device: any): Promise<any> {
   const server = device.gatt;
   if (!server) throw new Error("Printer tidak punya GATT. Pastikan printer Bluetooth thermal yang didukung.");
   if (!server.connected) await server.connect();
@@ -283,6 +295,17 @@ async function findWritableCharacteristic(device: any): Promise<any> {
   }
   if (!fallback) throw new Error("Karakteristik tulis printer tidak ditemukan. Printer ini mungkin tidak mendukung Web Bluetooth.");
   return fallback;
+}
+
+async function getWritableCharacteristic(device: any): Promise<any> {
+  if (cachedDevice && cachedDevice.id === device.id && cachedCharacteristic) {
+    if (device.gatt && !device.gatt.connected) await device.gatt.connect();
+    return cachedCharacteristic;
+  }
+  const chr = await enumerateWritableCharacteristic(device);
+  cachedDevice = device;
+  cachedCharacteristic = chr;
+  return chr;
 }
 
 async function pickPrinter(settings: CashierSettings): Promise<any> {
@@ -316,19 +339,31 @@ async function writeBytes(chr: any, data: Uint8Array) {
 }
 
 // Hubungkan printer (memilih lewat dialog browser) tanpa mencetak.
-// Dipakai halaman Pengaturan untuk menyimpan perangkat kasir.
+// Dipakai halaman Pengaturan untuk menyimpan perangkat kasir. Hasilnya
+// langsung masuk cache sesi, jadi cetak berikutnya tidak memilih lagi.
 export async function connectBluetoothPrinter(
   settings: CashierSettings,
 ): Promise<{ id: string; name: string }> {
   const fresh: CashierSettings = { ...settings, bluetooth_device_id: "", bluetooth_device_name: "" };
   const device = await pickPrinter(fresh);
-  await findWritableCharacteristic(device);
+  await getWritableCharacteristic(device);
   return { id: device.id, name: device.name || "Printer Bluetooth" };
 }
 
-// Cetak langsung ke printer thermal lewat Bluetooth, tanpa dialog browser.
+async function resolvePrinter(settings: CashierSettings): Promise<any> {
+  // Urutan otomatis tanpa dialog: cache sesi, lalu perangkat tersimpan
+  // lewat getDevices(). Dialog pilih perangkat hanya sebagai jalan terakhir.
+  if (cachedDevice && (!settings.bluetooth_device_id || cachedDevice.id === settings.bluetooth_device_id)) {
+    return cachedDevice;
+  }
+  return pickPrinter(settings);
+}
+
+// Cetak langsung ke printer thermal lewat Bluetooth. Setelah printer
+// pernah terhubung, cetak berikutnya otomatis tanpa menyandingkan lagi;
+// bila koneksi putus di tengah, dicoba sambung ulang satu kali.
 export async function printReceiptBluetooth(receipt: ReceiptData, settings: CashierSettings): Promise<void> {
-  const device = await pickPrinter(settings);
+  const device = await resolvePrinter(settings);
   if (settings.bluetooth_device_id !== device.id) {
     saveCashierSettings({
       ...settings,
@@ -336,9 +371,24 @@ export async function printReceiptBluetooth(receipt: ReceiptData, settings: Cash
       bluetooth_device_name: device.name || "Printer Bluetooth",
     });
   }
-  const chr = await findWritableCharacteristic(device);
   const logoRaster = await loadLogoRaster(settings.paper);
-  await writeBytes(chr, buildEscPosBytes(receipt, settings, logoRaster));
+  const bytes = buildEscPosBytes(receipt, settings, logoRaster);
+
+  try {
+    const chr = await getWritableCharacteristic(device);
+    await writeBytes(chr, bytes);
+  } catch (firstError) {
+    // Koneksi putus: bersihkan cache, sambungkan ulang perangkat yang sama
+    // (tanpa dialog), lalu cetak ulang satu kali.
+    clearBluetoothCache();
+    try {
+      const chr = await getWritableCharacteristic(device);
+      await writeBytes(chr, bytes);
+    } catch {
+      clearBluetoothCache();
+      throw firstError;
+    }
+  }
 }
 
 export async function printTestBluetooth(settings: CashierSettings): Promise<void> {

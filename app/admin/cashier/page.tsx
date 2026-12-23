@@ -492,7 +492,10 @@ export default function CashierPage() {
                 <dl className="mt-4 space-y-1.5 text-sm">
                   {receipt.items.map((it) => (
                     <div key={it.equipment_id} className="flex justify-between gap-3">
-                      <dt className="text-stone-600">{it.name} x{it.quantity}</dt>
+                      <dt className="text-stone-600">
+                        {it.name}
+                        <span className="block text-[11px] text-stone-400">{it.quantity} x {formatRp(it.unit_price)} x {receipt.rental_days} hari</span>
+                      </dt>
                       <dd className="text-stone-900">{formatRp(it.subtotal)}</dd>
                     </div>
                   ))}
@@ -733,7 +736,10 @@ export default function CashierPage() {
                     <dl className="mt-3 space-y-2 text-sm">
                       {cartLines.map((l) => (
                         <div key={l.id} className="flex items-center justify-between gap-3">
-                          <dt className="text-stone-600 min-w-0 truncate">{l.name} x{l.quantity}</dt>
+                          <dt className="text-stone-600 min-w-0">
+                            <span className="block truncate">{l.name}</span>
+                            <span className="block text-[11px] text-stone-400">{l.quantity} x {formatRp(l.unit_price)} x {rentalDays} hari</span>
+                          </dt>
                           <dd className="flex items-center gap-2 shrink-0">
                             <span className="text-stone-900">{formatRp(l.subtotal)}</span>
                             <Button type="button" variant="outline" size="icon" onClick={() => setQty(l.id, 0)} className="border-stone-200 text-red-600 min-h-9 min-w-9" aria-label={`Hapus ${l.name} dari keranjang`}>
