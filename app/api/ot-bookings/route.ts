@@ -79,6 +79,8 @@ export async function POST(request: NextRequest) {
       contact_person_name,
       contact_person_email,
       contact_person_phone,
+      meeting_point_id,
+      rental_addon_ids,
     } = body
 
     // Validation
@@ -92,7 +94,7 @@ export async function POST(request: NextRequest) {
     // Get trip details
     const { data: trip, error: tripError } = await (supabase as any)
       .from('ot_trips')
-      .select('id, final_price, max_participants, current_participants, status, min_participants, title')
+      .select('id, final_price, max_participants, current_participants, status, min_participants, title, departure_date')
       .eq('id', trip_id)
       .single()
 
@@ -117,22 +119,61 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    const availableSlots = trip.max_participants - (trip.current_participants || 0)
+    // Use DB function to count available slots (includes pending slot locks)
+    const { data: slotsData } = await (supabase as any)
+      .rpc('count_available_slots', { p_trip_id: trip.id })
+      .single()
+    const availableSlots = slotsData?.count_available_slots ?? 0
+
     if (total_participants > availableSlots) {
       return NextResponse.json(
-        { success: false, error: `Hanya tersisa ${availableSlots} slot` },
+        { success: false, error: `Hanya tersisa ${availableSlots} slot. Hubungi CS jika butuh bantuan.` },
         { status: 400 }
       )
     }
 
+    // Meeting point price adjustment
+    let meetingPointAdjustment = 0
+    if (meeting_point_id) {
+      const { data: mp } = await (supabase as any)
+        .from('ot_meeting_points')
+        .select('price_adjustment')
+        .eq('id', meeting_point_id)
+        .single()
+      meetingPointAdjustment = Number(mp?.price_adjustment ?? 0)
+    }
+
+    // Rental add-ons total
+    let rentalAddonsPayload: any[] = []
+    let addonsTotal = 0
+    if (Array.isArray(rental_addon_ids) && rental_addon_ids.length > 0) {
+      const { data: addons } = await (supabase as any)
+        .from('ot_rental_addons')
+        .select('id, equipment_id, quantity, price_per_unit, is_active')
+        .in('id', rental_addon_ids)
+      rentalAddonsPayload = (addons || [])
+        .filter((a: any) => a.is_active)
+        .map((a: any) => ({
+          addon_id: a.id,
+          equipment_id: a.equipment_id,
+          quantity: a.quantity,
+          price: a.price_per_unit,
+        }))
+      addonsTotal = rentalAddonsPayload.reduce((sum: number, a: any) => sum + a.price * a.quantity, 0)
+    }
+
     // Calculate pricing
-    const subtotal_price = trip.final_price * total_participants
+    const basePrice = trip.final_price + meetingPointAdjustment
+    const subtotal_price = basePrice * total_participants + addonsTotal
     const tax_amount = 0 // Can be calculated based on tax rules
     const discount_amount = 0
     const total_price = subtotal_price + tax_amount - discount_amount
 
     // Generate booking code
     const booking_code = 'OT-' + new Date().toISOString().slice(2, 10).replace(/-/g, '') + '-' + Math.floor(Math.random() * 10000).toString().padStart(4, '0')
+
+    // Slot lock: expires in 30 minutes for pending payment
+    const expiresAt = new Date(Date.now() + 30 * 60 * 1000).toISOString()
 
     const insertData = {
       user_id: user.id,
@@ -154,6 +195,9 @@ export async function POST(request: NextRequest) {
       contact_person_name: contact_person_name || null,
       contact_person_email: contact_person_email || null,
       contact_person_phone: contact_person_phone || null,
+      meeting_point_id: meeting_point_id || null,
+      rental_addons: rentalAddonsPayload,
+      expires_at: expiresAt,
     }
 
     const { data, error } = await (supabase as any)
@@ -165,7 +209,7 @@ export async function POST(request: NextRequest) {
     if (error) throw new Error(error.message)
 
     return NextResponse.json({ success: true, data }, { status: 201 })
-  } catch (error) {
+  } catch (error: any) {
     console.error('Error creating booking:', error)
     return NextResponse.json(
       { success: false, error: error instanceof Error ? error.message : 'Gagal membuat booking' },
