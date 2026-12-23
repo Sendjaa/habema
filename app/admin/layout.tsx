@@ -5,7 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import Link from "next/link";
 import { supabase } from "@/lib/supabaseClient";
 import { NotificationsPanel } from "@/components/admin/notifications-panel";
-import { LayoutDashboard, Package, ShoppingCart, Users, Tag, Percent, LogOut, Menu, X, Mountain, Store, MapPin, Layers, Building2, Compass, GalleryHorizontal, Image, Ticket, BarChart2 } from "lucide-react";
+import { LayoutDashboard, Package, ShoppingCart, Users, Tag, Percent, LogOut, Menu, X, Mountain, Store, MapPin, Layers, Building2, Compass, GalleryHorizontal, Image, Ticket, BarChart2, ReceiptText, ClipboardList, Settings } from "lucide-react";
 
 type NavSection = {
   title: string;
@@ -52,6 +52,9 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
     {
       title: "Transaksi",
       items: [
+        { href: "/admin/cashier", label: "Kasir", icon: ReceiptText },
+        { href: "/admin/cashier/recap", label: "Rekap Kasir", icon: ClipboardList },
+        { href: "/admin/cashier/settings", label: "Pengaturan Kasir", icon: Settings },
         { href: "/admin/bookings", label: "Booking Rental", icon: Ticket },
         { href: "/admin/orders-shop", label: "Order Toko", icon: ShoppingCart },
       ],
