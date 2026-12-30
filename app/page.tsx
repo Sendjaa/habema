@@ -1,6 +1,6 @@
 export const dynamic = 'force-dynamic'
 
-import { HeroSectionFull } from '@/components/home/hero-section-full'
+import { HeroSectionNewYear } from '@/components/home/hero-section-new-year'
 import { LogoCloud } from '@/components/home/logo-cloud'
 import { ActivityCategories } from '@/components/home/activity-categories'
 import { PromoBanners } from '@/components/home/promo-banners'
@@ -16,7 +16,7 @@ import { FirstVisitPrompt } from '@/components/home/first-visit-prompt'
 export default async function Home() {
   return (
     <>
-      <HeroSectionFull />
+      <HeroSectionNewYear />
       {/* <LogoCloud /> */}
       <VoucherSection />
       <ActivityCategories />
