@@ -182,11 +182,11 @@ export default function BranchManagement() {
       const result = await res.json();
       if (!res.ok) throw new Error(result.error);
 
-      toast.success("Stok diperbarui");
+      toast.success("Catatan inventaris fisik diperbarui");
       setEditingInventory(null);
       fetchInventory(selectedBranch!.id);
     } catch (err: any) {
-      toast.error(err.message || "Gagal memperbarui stok");
+      toast.error(err.message || "Gagal memperbarui inventaris fisik");
     }
   };
 
@@ -333,9 +333,9 @@ export default function BranchManagement() {
                 <div className="p-4 border-b border-stone-200 flex items-center justify-between">
                   <div>
                     <h2 className="text-sm font-bold text-stone-800">
-                      Inventaris — {selectedBranch.name}
+                      Inventaris Fisik — {selectedBranch.name}
                     </h2>
-                    <p className="text-[10px] text-stone-400">Stok peralatan di cabang ini</p>
+                    <p className="text-[10px] text-stone-500">Pencatatan opsional. Pengembalian cukup ditandai selesai di pesanan.</p>
                   </div>
                   {selectedBranch.map_url && (
                     <a
@@ -382,7 +382,7 @@ export default function BranchManagement() {
                               {item.equipment?.name || "Produk"}
                             </p>
                             <p className="text-[10px] text-stone-400">
-                              Global: {item.equipment?.stock_quantity || 0} unit
+                              Catatan pusat: {item.equipment?.stock_quantity || 0} unit
                             </p>
                           </div>
                           {editingInventory === item.id ? (

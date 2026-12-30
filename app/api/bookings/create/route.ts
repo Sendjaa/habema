@@ -33,17 +33,20 @@ export async function POST(request: NextRequest) {
 
     // Normalize itemData to array (support single object or array).
     // Boleh kosong bila booking berupa paket (bundle) yang belum punya
-    // komposisi stok — paket tetap dicatat di booking_bundle_items.
+    // komposisi — paket tetap dicatat di booking_bundle_items.
     let itemsArray: any[] = Array.isArray(itemData) ? itemData : itemData ? [itemData] : []
 
     // ===== Expand paket grup (bundle) menjadi item equipment =====
     // bundle = { bundle_id, quantity (jumlah paket) }.
-    // Bila bundle punya bundle_items, item itu yang dicek/dikurangi stoknya.
+    // Bila bundle punya bundle_items, catat setiap alat pada reservasi.
     // Harga booking tetap memakai orderData (bundle_price × hari × qty paket).
     let bundleRow: any = null
     let bundleQty = 1
     if (bundle?.bundle_id) {
-      bundleQty = Math.max(1, Math.round(Number(bundle.quantity) || 1))
+      bundleQty = Number(bundle.quantity ?? 1)
+      if (!Number.isInteger(bundleQty) || bundleQty < 1 || bundleQty > 2_147_483_647) {
+        return NextResponse.json({ error: 'Jumlah paket tidak valid' }, { status: 400 })
+      }
       const { data: bRow, error: bErr } = await supabaseAdmin
         .from('bundles')
         .select('id, name, bundle_price, is_active')
@@ -57,27 +60,24 @@ export async function POST(request: NextRequest) {
       }
       bundleRow = bRow
 
-      let composition: any[] = []
-      try {
-        const { data: comp } = await supabaseAdmin
-          .from('bundle_items')
-          .select('quantity, equipment:equipment(id, price_per_night)')
-          .eq('bundle_id', bundle.bundle_id)
-        composition = comp || []
-      } catch {
-        composition = []
+      const { data: composition, error: compositionError } = await supabaseAdmin
+        .from('bundle_items')
+        .select('quantity, equipment_id, equipment:equipment(price_per_night)')
+        .eq('bundle_id', bundle.bundle_id)
+
+      if (compositionError) {
+        return NextResponse.json({ error: 'Gagal memuat komposisi paket' }, { status: 500 })
       }
 
-      if (composition.length > 0) {
+      if (composition?.length > 0) {
         const rentalDays = Math.max(1, Number(orderData.rental_days) || 1)
         itemsArray = composition
-          .filter((c: any) => c.equipment?.id)
           .map((c: any) => {
             const perPackage = Math.max(1, Number(c.quantity) || 1)
             const qty = perPackage * bundleQty
             const unit = Number(c.equipment?.price_per_night) || 0
             return {
-              equipment_id: c.equipment.id,
+              equipment_id: c.equipment_id,
               quantity: qty,
               unit_price: unit,
               subtotal: unit * qty * rentalDays,
@@ -95,13 +95,36 @@ export async function POST(request: NextRequest) {
       )
     }
 
+    if (itemsArray.length > 0) {
+      if (itemsArray.some((item) => {
+        const quantity = Number(item?.quantity)
+        return !item?.equipment_id || !Number.isInteger(quantity) || quantity < 1 || quantity > 2_147_483_647
+      })) {
+        return NextResponse.json({ error: 'Jumlah alat harus berupa bilangan bulat positif' }, { status: 400 })
+      }
+
+      const equipmentIds = [...new Set(itemsArray.map((item) => item.equipment_id))]
+      const { data: equipmentRows, error: equipmentError } = await supabaseAdmin
+        .from('equipment')
+        .select('id, is_active, is_available')
+        .in('id', equipmentIds)
+
+      if (equipmentError) {
+        return NextResponse.json({ error: 'Gagal memeriksa pilihan alat' }, { status: 500 })
+      }
+      if (equipmentRows?.length !== equipmentIds.length ||
+        equipmentRows.some((item: any) => item.is_active === false || item.is_available === false)) {
+        return NextResponse.json({ error: 'Ada alat rental yang tidak tersedia' }, { status: 400 })
+      }
+    }
+
     // Pastikan baris public.users ada. bookings.user_id -> public.users.id,
     // bila user login tidak punya baris users, INSERT gagal FK (23503).
     if (orderData?.user_id && ensureUserRecord) {
       await ensureUserRecord(orderData.user_id)
     }
 
-    // ===== Validasi cabang & stok per cabang =====
+    // Validasi cabang pengambilan dan pengembalian.
     if (orderData?.pickup_branch_id) {
       const branchIds = Array.from(
         new Set([
@@ -135,39 +158,11 @@ export async function POST(request: NextRequest) {
         (b: any) => b.id === (orderData.return_branch_id || orderData.pickup_branch_id)
       )
 
-      // Validasi stok di cabang pengambilan untuk semua item.
-      // Dilewati bila paket belum punya komposisi stok (itemsArray kosong).
-      if (itemsArray.length > 0) {
-        const equipmentIds = itemsArray.map((item: any) => item.equipment_id)
-        const { data: invRows, error: invErr } = await supabaseAdmin
-          .from('branch_inventory')
-          .select('equipment_id, quantity')
-          .eq('branch_id', orderData.pickup_branch_id)
-          .in('equipment_id', equipmentIds)
-
-        if (invErr) {
-          return NextResponse.json(
-            { error: 'Failed to check branch stock', detail: invErr.message },
-            { status: 500 }
-          )
-        }
-        const invMap = new Map(
-          (invRows || []).map((r: any) => [r.equipment_id, Number(r.quantity) || 0])
+      if (!returnBranch || returnBranch.is_active === false) {
+        return NextResponse.json(
+          { error: 'Cabang pengembalian tidak ditemukan atau tidak aktif' },
+          { status: 400 }
         )
-
-        for (const item of itemsArray) {
-          const available: number = Number(invMap.get(item.equipment_id) ?? 0) || 0
-          const needed: number = Number(item.quantity) || 0
-          if (needed > available) {
-            return NextResponse.json(
-              {
-                error: `Stok di ${pickupBranch.name} tidak mencukupi`,
-                detail: `Butuh ${item.quantity} unit, tersedia ${available} unit`,
-              },
-              { status: 400 }
-            )
-          }
-        }
       }
 
       // Snapshot nama cabang untuk tampilan admin/WhatsApp
@@ -195,7 +190,7 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    // Insert all booking items (dilewati bila paket tanpa komposisi stok)
+    // Insert all booking items (dilewati bila paket tanpa komposisi).
     if (itemsArray.length > 0) {
       const bookingItems = itemsArray.map((item: any) => ({
         ...item,
@@ -243,36 +238,6 @@ export async function POST(request: NextRequest) {
         })
       } catch (bundleInsErr) {
         console.error('Error creating booking bundle item:', bundleInsErr)
-      }
-    }
-
-    // ===== Decrement branch_inventory untuk cabang pengambilan =====
-    if (orderData?.pickup_branch_id && itemsArray.length > 0) {
-      for (const item of itemsArray) {
-        const { error: decErr } = await supabaseAdmin.rpc('decrement_branch_stock', {
-          p_branch_id: orderData.pickup_branch_id,
-          p_equipment_id: item.equipment_id,
-          p_quantity: Number(item.quantity),
-        }).single().then(() => ({ error: null })).catch((e: any) => ({ error: e }));
-
-        // Fallback: jika RPC belum tersedia, lakukan decrement manual via update
-        if (decErr) {
-          // Ambil stok saat ini
-          const { data: invRow } = await supabaseAdmin
-            .from('branch_inventory')
-            .select('id, quantity')
-            .eq('branch_id', orderData.pickup_branch_id)
-            .eq('equipment_id', item.equipment_id)
-            .maybeSingle()
-
-          if (invRow) {
-            const newQty = Math.max(0, Number(invRow.quantity) - Number(item.quantity))
-            await supabaseAdmin
-              .from('branch_inventory')
-              .update({ quantity: newQty, updated_at: new Date().toISOString() })
-              .eq('id', invRow.id)
-          }
-        }
       }
     }
 

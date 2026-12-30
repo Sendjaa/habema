@@ -19,5 +19,5 @@ SYARAT & KETENTUAN SEWA:
 ALUR PEMESANAN:
 1. Pilih cabang pengambilan atau alamat pengantaran di website habema.biz.id.
 2. Pilih tanggal sewa dan masukkan alat/paket ke keranjang.
-3. Selesaikan pembayaran online untuk mengunci stok otomatis.
+3. Selesaikan pembayaran untuk memproses pesanan sewa.
 `;

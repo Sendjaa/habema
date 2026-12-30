@@ -25,7 +25,6 @@ interface Equipment {
   category?: string
   price_per_day: number
   price_per_night: number
-  stock_quantity: number
   is_available: boolean
   is_active?: boolean
   activities?: string[]
@@ -61,7 +60,6 @@ type FormData = {
   detailed_description: string
   price_per_day: string
   price_per_night: string
-  stock_quantity: string
   is_available: boolean
   is_active: boolean
   activities: string[]
@@ -82,7 +80,7 @@ type FormData = {
 
 const EMPTY_FORM: FormData = {
   name: '', category_id: '', brand: '', description: '', detailed_description: '',
-  price_per_day: '', price_per_night: '', stock_quantity: '',
+  price_per_day: '', price_per_night: '',
   is_available: true, is_active: true,
   activities: [],
   image_url: '', gallery_urls: [],
@@ -94,12 +92,6 @@ const EMPTY_FORM: FormData = {
 
 const formatCurrency = (n: number) =>
   new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(n)
-
-const stockInfo = (qty: number) => {
-  if (qty === 0) return { cls: 'bg-red-50 text-red-800 border border-red-200', label: 'Habis' }
-  if (qty <= 3) return { cls: 'bg-amber-50 text-amber-800 border border-amber-200', label: `${qty} unit` }
-  return { cls: 'bg-emerald-50 text-emerald-800 border border-emerald-200', label: `${qty} unit` }
-}
 
 function FieldLabel({ children, required }: { children: React.ReactNode; required?: boolean }) {
   return (
@@ -136,7 +128,6 @@ function EquipmentModal({
         detailed_description: editingItem.detailed_description ?? '',
         price_per_day: editingItem.price_per_day.toString(),
         price_per_night: editingItem.price_per_night.toString(),
-        stock_quantity: editingItem.stock_quantity.toString(),
         is_available: editingItem.is_available,
         is_active: editingItem.is_active ?? true,
         activities: editingItem.activities ?? [],
@@ -363,13 +354,13 @@ function EquipmentModal({
               </p>
             </div>
 
-            {/* ── Harga & Stok ── */}
+            {/* Harga dan status rental */}
             <div>
               <h3 className="text-xs font-semibold text-stone-500 uppercase tracking-wider mb-3 flex items-center gap-2">
                 <span className="w-1 h-3.5 rounded-full bg-emerald-600" />
-                Harga & Stok
+                Harga & Status Rental
               </h3>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                 <div className="space-y-1.5">
                   <FieldLabel required>Harga/Hari (Rp)</FieldLabel>
                   <Input
@@ -388,17 +379,6 @@ function EquipmentModal({
                     value={form.price_per_night}
                     onChange={(e) => set('price_per_night', e.target.value)}
                     placeholder="75000"
-                    className="h-10 text-sm rounded-lg border-stone-200 bg-stone-50 focus:border-emerald-500 focus:bg-white"
-                    required
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <FieldLabel required>Stok</FieldLabel>
-                  <Input
-                    type="number" min="0"
-                    value={form.stock_quantity}
-                    onChange={(e) => set('stock_quantity', e.target.value)}
-                    placeholder="0"
                     className="h-10 text-sm rounded-lg border-stone-200 bg-stone-50 focus:border-emerald-500 focus:bg-white"
                     required
                   />
@@ -746,7 +726,7 @@ function EquipmentModal({
 function EquipmentCard({
   item, onEdit, onDelete,
 }: { item: Equipment; onEdit: () => void; onDelete: () => void }) {
-  const stock = stockInfo(item.stock_quantity)
+  const rentable = item.is_active !== false && item.is_available !== false
 
   return (
     <Card className="bg-white border border-stone-200 rounded-2xl overflow-hidden shadow-none hover:border-stone-300 hover:shadow-sm transition-all duration-200 flex flex-col">
@@ -797,8 +777,10 @@ function EquipmentCard({
             <span className="text-xs font-semibold text-emerald-800">{formatCurrency(item.price_per_night)}</span>
           </div>
           <div className="flex items-center justify-between">
-            <span className="text-[11px] text-stone-400">Stok</span>
-            <Badge className={`${stock.cls} text-[10px] font-medium shadow-none`}>{stock.label}</Badge>
+            <span className="text-[11px] text-stone-400">Rental</span>
+            <Badge variant="outline" className="text-[10px] font-medium">
+              {rentable ? 'Tanpa batas stok' : 'Tidak tersedia'}
+            </Badge>
           </div>
         </div>
 
@@ -882,7 +864,6 @@ export default function EquipmentManagement() {
         detailed_description: form.detailed_description.trim() || null,
         price_per_day: parseFloat(form.price_per_day) || 0,
         price_per_night: parseFloat(form.price_per_night) || 0,
-        stock_quantity: parseInt(form.stock_quantity) || 0,
         is_available: form.is_available,
         is_active: form.is_active,
         activities: form.activities,

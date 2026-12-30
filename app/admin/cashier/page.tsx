@@ -33,7 +33,6 @@ interface CatalogItem {
   category_name?: string | null;
   image_url?: string | null;
   unit_price: number;
-  stock: number;
   is_available: boolean;
 }
 
@@ -212,7 +211,7 @@ function ProductTitleDetail({ item, soldOut }: { item: CatalogItem; soldOut: boo
         {item.brand && <p className="text-[11px] text-stone-500">{item.brand}</p>}
         <dl className="mt-2 space-y-1 text-xs">
           <div className="flex justify-between gap-3"><dt className="text-stone-400">Harga</dt><dd className="font-medium text-right">{formatRp(item.unit_price)} / malam</dd></div>
-          <div className="flex justify-between gap-3"><dt className="text-stone-400">Stok</dt><dd className="font-medium text-right">{soldOut ? "Habis" : `${item.stock} unit`}</dd></div>
+          <div className="flex justify-between gap-3"><dt className="text-stone-400">Rental</dt><dd className="font-medium text-right">{soldOut ? "Tidak tersedia" : "Tanpa batas stok"}</dd></div>
           {item.category_name && <div className="flex justify-between gap-3"><dt className="text-stone-400">Kategori</dt><dd className="font-medium text-right">{item.category_name}</dd></div>}
           {item.capacity && <div className="flex justify-between gap-3"><dt className="text-stone-400">Kapasitas</dt><dd className="font-medium text-right">{item.capacity}</dd></div>}
           {!!item.weight_kg && <div className="flex justify-between gap-3"><dt className="text-stone-400">Berat</dt><dd className="font-medium text-right">{item.weight_kg} kg</dd></div>}
@@ -305,9 +304,7 @@ export default function CashierPage() {
       try {
         setCatalogLoading(true);
         setCatalogError(null);
-        const params = new URLSearchParams({ catalog: "1" });
-        if (branchId !== "none") params.set("branchId", branchId);
-        const res = await fetch(`/api/admin/cashier?${params}`);
+        const res = await fetch("/api/admin/cashier?catalog=1");
         const result = await res.json().catch(() => ({}));
         if (!res.ok || !result.success) throw new Error(result.error || `HTTP ${res.status}`);
         setCatalog(result.data || []);
@@ -319,7 +316,7 @@ export default function CashierPage() {
       }
     };
     loadCatalog();
-  }, [branchId, catalogReload]);
+  }, [catalogReload]);
 
   const rentalDays = useMemo(() => {
     if (!startDate || !endDate) return 0;
@@ -380,7 +377,7 @@ export default function CashierPage() {
   const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key !== "Enter") return;
     e.preventDefault();
-    const target = filteredCatalog.find((i) => i.is_available && i.stock > 0 && (cart[i.id] || 0) < i.stock);
+    const target = filteredCatalog.find((i) => i.is_available);
     if (target) {
       setQty(target.id, (cart[target.id] || 0) + 1);
       setSearch("");
@@ -798,15 +795,15 @@ export default function CashierPage() {
                     <ul className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2">
                       {filteredCatalog.map((item) => {
                         const qty = cart[item.id] || 0;
-                        const soldOut = item.stock <= 0 || !item.is_available;
+                        const soldOut = !item.is_available;
                         return (
                           <li key={item.id} className="rounded-lg border border-stone-100 px-3 py-3 flex items-center gap-3">
                             <div className="flex-1 min-w-0">
                               <ProductTitleDetail item={item} soldOut={soldOut} />
                               <p className="text-xs text-stone-500">{formatRp(item.unit_price)} / malam</p>
                             </div>
-                            <Badge className={soldOut ? "bg-red-50 text-red-700 border border-red-200" : item.stock <= 3 ? "bg-amber-50 text-amber-700 border border-amber-200" : "bg-emerald-50 text-emerald-700 border border-emerald-200"}>
-                              {soldOut ? "Habis" : `${item.stock} unit`}
+                            <Badge className={soldOut ? "bg-red-50 text-red-700 border border-red-200" : "bg-emerald-50 text-emerald-700 border border-emerald-200"}>
+                              {soldOut ? "Tidak tersedia" : "Tanpa batas stok"}
                             </Badge>
                             {qty === 0 ? (
                               <Button type="button" variant="outline" size="sm" disabled={soldOut} onClick={() => setQty(item.id, 1)} className="border-stone-200 text-stone-700 min-h-11 sm:min-h-9" aria-label={`Tambah ${item.name}`}>
@@ -818,8 +815,8 @@ export default function CashierPage() {
                                   <Minus className="w-4 h-4" aria-hidden="true" />
                                 </Button>
                                 <label className="sr-only" htmlFor={`qty-${item.id}`}>Jumlah {item.name}</label>
-                                <Input id={`qty-${item.id}`} type="number" min={1} max={item.stock} value={qty} onChange={(e) => { const v = parseInt(e.target.value, 10); setQty(item.id, Number.isFinite(v) ? Math.min(item.stock, Math.max(1, v)) : 0); }} className="w-14 text-center border-stone-200" />
-                                <Button type="button" variant="outline" size="icon" disabled={qty >= item.stock} onClick={() => setQty(item.id, qty + 1)} className="border-stone-200 min-h-11 min-w-11 sm:min-h-9 sm:min-w-9" aria-label={`Tambah ${item.name}`}>
+                                <Input id={`qty-${item.id}`} type="number" min={1} disabled={soldOut} value={qty} onChange={(e) => { const v = parseInt(e.target.value, 10); setQty(item.id, Number.isSafeInteger(v) ? Math.max(1, v) : 0); }} className="w-14 text-center border-stone-200" />
+                                <Button type="button" variant="outline" size="icon" disabled={soldOut} onClick={() => setQty(item.id, qty + 1)} className="border-stone-200 min-h-11 min-w-11 sm:min-h-9 sm:min-w-9" aria-label={`Tambah ${item.name}`}>
                                   <Plus className="w-4 h-4" aria-hidden="true" />
                                 </Button>
                               </div>

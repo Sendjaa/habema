@@ -1,33 +1,6 @@
 import { EquipmentCategory, Equipment } from './types'
 import { supabase } from './supabaseClient'
 
-// Interface untuk inventory tetap sama, tapi idealnya nanti diambil dari tabel equipment_inventory
-export interface InventoryStatus {
-  totalUnits: number
-  availableUnits: number
-  reservedUnits: number
-  unavailableUnits: number
-  nextAvailableDate?: Date
-}
-
-export function getInventoryStatus(
-  equipmentId: string,
-  pickupDate?: Date,
-  returnDate?: Date
-): InventoryStatus {
-  const totalUnits = Math.floor(Math.random() * 10) + 3
-  const unavailableUnits = Math.floor(Math.random() * 3)
-  const availableUnits = totalUnits - unavailableUnits
-
-  return {
-    totalUnits,
-    availableUnits,
-    reservedUnits: unavailableUnits > 0 ? unavailableUnits - 1 : 0,
-    unavailableUnits,
-    nextAvailableDate: unavailableUnits > 0 ? new Date(Date.now() + 3 * 24 * 60 * 60 * 1000) : undefined,
-  }
-}
-
 // PERBAIKAN: Gunakan category_id (UUID) bukannya string category
 export async function getEquipmentByCategory(categoryId: string): Promise<Equipment[]> {
   const { data, error } = await supabase

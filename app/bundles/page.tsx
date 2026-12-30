@@ -63,7 +63,8 @@ type PromoProduct = {
   rental_count: number | null;
   equipment_categories: { id: string; name: string } | null;
   brand: string | null;
-  stock_quantity: number;
+  is_active?: boolean | null;
+  is_available?: boolean | null;
   category_id: string;
 }
 
@@ -132,11 +133,11 @@ function PromoProductCard({ product, index }: { product: PromoProduct; index: nu
 
             {/* Badge Stok */}
             <span className={`absolute top-3 right-3 text-[10px] font-bold px-2 py-1 rounded-full shadow ${
-              product.stock_quantity > 0
+              product.is_active !== false && product.is_available !== false
                 ? "bg-emerald-100 text-emerald-700"
                 : "bg-red-100 text-red-700"
             }`}>
-              {product.stock_quantity > 0 ? "Tersedia" : "Habis"}
+              {product.is_active !== false && product.is_available !== false ? "Tersedia" : "Tidak tersedia"}
             </span>
           </div>
 

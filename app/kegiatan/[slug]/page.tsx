@@ -54,7 +54,6 @@ async function load(slug: string) {
         pricePerNight: equipment.pricePerNight,
         promoPricePerNight: equipment.promoPricePerNight,
         isPromo: equipment.isPromo,
-        stockQuantity: equipment.stockQuantity,
         rentalCount: equipment.rentalCount,
       })
       .from(equipment)
@@ -284,7 +283,7 @@ export default async function ActivityPage({
             <SectionHeading
               kicker={order.includes('products') ? 'Sewa atau beli' : 'Peralatan sewa'}
               title={`Alat untuk ${activity.label}`}
-              note="Harga sewa per malam dengan ketersediaan mengikuti stok cabang. Satu hari sewa dihitung 24 jam sejak alat diambil."
+              note="Harga sewa per malam. Satu hari sewa dihitung 24 jam sejak alat diambil."
               count={gear.length}
             />
 
@@ -298,13 +297,6 @@ export default async function ActivityPage({
                 const discount = hasPromo
                   ? Math.round(((normalPrice - promoPrice) / normalPrice) * 100)
                   : 0
-                const stock = item.stockQuantity
-                const stockNote =
-                  stock != null && stock <= 3
-                    ? stock === 0
-                      ? 'Stok habis'
-                      : `Sisa ${stock}`
-                    : undefined
 
                 return (
                   <li key={item.id}>
@@ -316,7 +308,6 @@ export default async function ActivityPage({
                       price={price}
                       originalPrice={discount > 0 ? normalPrice : null}
                       discountLabel={discount > 0 ? `-${discount}%` : undefined}
-                      stockNote={stockNote}
                       unit="malam"
                     />
                   </li>
