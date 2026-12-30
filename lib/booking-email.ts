@@ -141,7 +141,7 @@ export async function sendPaymentDecisionEmail(
       shell(
         'Pemberitahuan Status Pembayaran',
         'Halo,',
-        `<p>Mohon maaf, bukti pembayaran yang Anda kirim belum bisa kami verifikasi (biasanya karena nominal tidak sesuai atau bukti kurang jelas), jadi pesanan ini kami batalkan dan stoknya kami kembalikan.</p>
+        `<p>Mohon maaf, bukti pembayaran yang Anda kirim belum bisa kami verifikasi (biasanya karena nominal tidak sesuai atau bukti kurang jelas), jadi pesanan ini kami batalkan.</p>
          ${summaryBox(opts.bookingId, opts.total)}
          <p>Kalau tetap ingin menyewa, silakan buat pesanan baru dengan bukti yang sesuai, atau hubungi admin via WhatsApp — kami bantu sampai beres.</p>`,
       ),

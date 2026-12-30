@@ -220,7 +220,7 @@ export default async function OrganizationPage({
             </h2>
             <p className="mt-2 text-sm text-muted-foreground">
               Ceritakan jumlah peserta dan tanggalnya — tim cabang menyiapkan
-              daftar alat beserta stok per cabang{branch?.name ? ` (${branch.name})` : ''}.
+              daftar alat untuk kegiatan Anda{branch?.name ? ` di cabang ${branch.name}` : ''}.
             </p>
           </div>
           <div className="flex gap-3 shrink-0">

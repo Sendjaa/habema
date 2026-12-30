@@ -137,10 +137,10 @@ export default function BookingDetailsPage() {
   };
 
   const updatePayment = async (action: "approve" | "reject" | "refund") => {
-    if (action === "reject" && !confirm("Tolak bukti pembayaran ini? Booking akan dibatalkan dan stok dikembalikan.")) {
+    if (action === "reject" && !confirm("Tolak bukti pembayaran ini dan batalkan booking?")) {
       return;
     }
-    if (action === "refund" && !confirm("Proses pengembalian dana (refund) untuk booking ini? Pembayaran akan ditandai 'Dikembalikan' dan stok dikembalikan.")) {
+    if (action === "refund" && !confirm("Proses refund untuk booking ini? Pembayaran akan ditandai 'Dikembalikan'.")) {
       return;
     }
     try {
@@ -604,10 +604,10 @@ export default function BookingDetailsPage() {
                     Tandai Dipinjam
                   </Button>
                 )}
-                {booking.status === 'picked_up' && (
+                {(booking.status === 'picked_up' || booking.status === 'active') && (
                   <Button className="w-full rounded-lg" onClick={() => updateBookingStatus('returned')}>
                     <CheckCircle className="w-4 h-4 mr-2" />
-                    Tandai Selesai
+                    Tandai Barang Dikembalikan
                   </Button>
                 )}
               </div>

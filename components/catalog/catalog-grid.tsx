@@ -23,9 +23,10 @@ function ProductCard({
   const rating = Number(product.average_rating || product.rating || 0);
   const soldCount = Number(product.sold_count || product.rental_count || 0);
   const hasDiscount = product.discount && product.discount > 0;
-  const stockQty = product.stock ?? product.stock_quantity ?? 0;
-  const stockStatus = stockQty > 0 ? "tersedia" : "habis";
   const isShop = product.price !== undefined && product.price_per_night === undefined;
+  const available = isShop
+    ? Number(product.stock ?? product.stock_quantity ?? 0) > 0
+    : product.is_active !== false && product.is_available !== false;
 
   const images = [product.image_url, ...(product.gallery_urls || [])].filter(Boolean);
   const [imgIndex, setImgIndex] = useState(0);
@@ -159,12 +160,12 @@ function ProductCard({
             {/* Badge Stok */}
             <Badge
               className={`absolute top-2.5 right-2.5 rounded-none text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 shadow-none border ${
-                stockStatus === "tersedia"
+                available
                   ? "bg-white/95 text-[#183028] border-stone-300"
                   : "bg-stone-100 text-stone-500 border-stone-300"
               }`}
             >
-              {stockStatus === "tersedia" ? "Tersedia" : "Habis"}
+              {available ? "Tersedia" : isShop ? "Habis" : "Tidak tersedia"}
             </Badge>
           </div>
 

@@ -46,7 +46,6 @@ type BundleDetail = {
     price_per_night: number;
     image_url: string | null;
   }[];
-  hasStockLink: boolean;
 };
 
 const formatRp = (n: number) =>
@@ -118,34 +117,33 @@ export default function PackageDetailPage() {
     fetchPhone();
   }, []);
 
-  // ── 3. Cek Ketersediaan Stok Paket per Cabang ──
+  const bundleId = bundle?.id;
+
+  // Muat cabang aktif untuk paket yang bisa dipesan.
   useEffect(() => {
+    if (!bundleId) return;
+    let cancelled = false;
     const loadBranches = async () => {
-      if (!bundle) return;
       try {
         setLoadingBranches(true);
-        const sp = new URLSearchParams({
-          bundleId: bundle.id,
-          bundleQty: String(qty),
-        });
-        if (startDate && endDate) {
-          sp.set("startDate", startDate.toISOString());
-          sp.set("endDate", endDate.toISOString());
-        }
+        const sp = new URLSearchParams({ bundleId });
         const res = await fetch(`/api/branches/availability?${sp.toString()}`);
         const json = await res.json().catch(() => ({}));
-        if (res.ok && json.success) {
-          setBranches(json.data || []);
-          setPickupBranchId((prev) => prev || (json.data || [])[0]?.id || null);
-        }
+        if (cancelled) return;
+        const available: Array<{ id: string }> = res.ok && json.success ? json.data || [] : [];
+        setBranches(available);
+        setPickupBranchId((prev) => available.some(({ id }) => id === prev) ? prev : available[0]?.id ?? null);
       } catch {
+        if (cancelled) return;
         setBranches([]);
+        setPickupBranchId(null);
       } finally {
-        setLoadingBranches(false);
+        if (!cancelled) setLoadingBranches(false);
       }
     };
     loadBranches();
-  }, [bundle, startDate, endDate, qty]);
+    return () => { cancelled = true; };
+  }, [bundleId]);
 
   const days = useMemo(
     () =>
@@ -365,9 +363,9 @@ export default function PackageDetailPage() {
                   </div>
                   <div className="p-3 rounded-2xl border border-border bg-muted/40">
                     <span className="block text-[10px] font-bold uppercase tracking-wider text-muted-foreground mb-0.5">
-                      Verifikasi Stok
+                      Ketersediaan Rental
                     </span>
-                    <span className="font-bold text-forest">Otomatis per Cabang</span>
+                    <span className="font-bold text-forest">Tanpa batas stok</span>
                   </div>
                 </div>
               </div>
@@ -485,7 +483,7 @@ export default function PackageDetailPage() {
                       ))}
                     </div>
                     <p className="text-[11px] text-muted-foreground">
-                      Stok dicek otomatis per cabang saat booking.
+                      Paket dapat dipesan selama seluruh alatnya tersedia untuk disewa.
                     </p>
                   </div>
                 )}
@@ -581,30 +579,27 @@ export default function PackageDetailPage() {
                   {loadingBranches ? (
                     <div className="p-3.5 rounded-2xl border border-border bg-muted/30 text-xs text-muted-foreground flex items-center gap-2">
                       <Loader2 className="w-4 h-4 animate-spin text-forest" />
-                      <span>Mengecek stok paket...</span>
+                      <span>Memuat cabang pengambilan...</span>
                     </div>
                   ) : branches.length === 0 ? (
                     <p className="text-xs text-accent-foreground bg-accent border border-gold/40 rounded-2xl p-3.5">
-                      Stok paket tidak tersedia. Coba tanggal/qty lain.
+                      Belum ada cabang pengambilan untuk paket ini.
                     </p>
                   ) : (
                     <div className="space-y-2 max-h-64 overflow-y-auto">
                       {branches.map((b: any) => {
-                        const packs = b.packageStock ?? b.stock ?? 0;
                         const selected = pickupBranchId === b.id;
-                        const disabled = b.hasStockLink !== false && packs < 1;
 
                         return (
                           <button
                             key={b.id}
                             type="button"
-                            disabled={disabled}
                             onClick={() => setPickupBranchId(b.id)}
-                            className={`w-full p-3.5 rounded-2xl border text-left transition-colors ${
+                            className={`w-full p-3.5 rounded-2xl border text-left transition-colors cursor-pointer ${
                               selected
                                 ? "border-forest bg-forest-soft/60"
                                 : "border-border bg-background hover:border-forest/50"
-                            } ${disabled ? "opacity-50 cursor-not-allowed" : "cursor-pointer"}`}
+                            }`}
                           >
                             <div className="flex items-start justify-between gap-2">
                               <div className="flex items-start gap-2.5 min-w-0">
@@ -624,21 +619,6 @@ export default function PackageDetailPage() {
                                 </div>
                               </div>
 
-                              <span
-                                className={`px-2 py-0.5 rounded-2xl text-[10px] font-bold shrink-0 tabular-nums ${
-                                  disabled
-                                    ? "bg-muted text-muted-foreground"
-                                    : selected
-                                      ? "bg-forest text-primary-foreground"
-                                      : "bg-forest-soft text-forest border border-forest/20"
-                                }`}
-                              >
-                                {b.hasStockLink === false
-                                  ? "Bisa dipesan"
-                                  : disabled
-                                    ? "Habis"
-                                    : `Bisa ${packs} paket`}
-                              </span>
                             </div>
                           </button>
                         );
@@ -709,7 +689,7 @@ export default function PackageDetailPage() {
                 <div className="flex items-center gap-2 text-[11px] text-muted-foreground pt-1">
                   <ShieldCheck className="w-4 h-4 text-forest shrink-0" />
                   <span>
-                    Stok unit otomatis terkunci setelah konfirmasi booking selesai.
+                    Jumlah alat yang disewa tercatat di detail pesanan.
                   </span>
                 </div>
               </div>

@@ -370,46 +370,37 @@ function BookingContent() {
     fetchMyCoupons();
   }, [user]);
 
-  // Muat cabang + stok untuk produk ini (Pendekatan B: katalog global,
-  // cabang dipilih saat checkout; hanya cabang berstok yang ditampilkan).
-  // Mode bundle memakai ?bundleId= agar stok dihitung per paket
-  // (min across komposisi × qty paket).
+  const rentalId = product?.id;
+
+  // Pilih cabang aktif untuk produk atau paket rental yang bisa dipesan.
   useEffect(() => {
+    if (!rentalId) return;
+    let cancelled = false;
     const fetchBranches = async () => {
-      if (!product) return;
       setLoadingBranches(true);
       try {
-        const params = new URLSearchParams();
-        if (isBundleMode) {
-          params.set('bundleId', product.id);
-          params.set('bundleQty', String(bundleQty));
-        } else {
-          params.set('productId', product.id);
-        }
-        if (startDate && endDate) {
-          params.set('startDate', startDate.toISOString());
-          params.set('endDate', endDate.toISOString());
-        }
+        const params = new URLSearchParams({ [isBundleMode ? "bundleId" : "productId"]: rentalId });
         const res = await fetch(
           `/api/branches/availability?${params.toString()}`,
         );
         const result = await res.json();
-        if (res.ok && result.success) {
-          const available = (result.data || []).filter(
-            (b: any) => (b.packageStock ?? b.stock ?? 0) > 0 || b.hasStockLink === false,
-          );
-          setBranches(available.length > 0 ? available : (result.data || []));
-          setPickupBranchId((prev) => prev || available[0]?.id || (result.data || [])[0]?.id || null);
-          setReturnBranchId((prev) => prev || null);
-        }
+        if (cancelled) return;
+        const available: Array<{ id: string }> = res.ok && result.success ? result.data || [] : [];
+        setBranches(available);
+        setPickupBranchId((prev) => available.some(({ id }) => id === prev) ? prev : available[0]?.id ?? null);
+        setReturnBranchId((prev) => available.some(({ id }) => id === prev) ? prev : null);
       } catch {
+        if (cancelled) return;
         setBranches([]);
+        setPickupBranchId(null);
+        setReturnBranchId(null);
       } finally {
-        setLoadingBranches(false);
+        if (!cancelled) setLoadingBranches(false);
       }
     };
     fetchBranches();
-  }, [product, startDate, endDate, isBundleMode, bundleQty]);
+    return () => { cancelled = true; };
+  }, [rentalId, isBundleMode]);
 
   // ==================== CALCULATIONS ====================
   const days =
@@ -555,7 +546,7 @@ function BookingContent() {
 
       // Item yang akan dipesan. Prioritaskan item dari keranjang (transaction),
       // fallback ke produk tunggal dari URL bila halaman dibuka langsung dari katalog.
-      // Mode bundle: server yang expand bundle_items → stok, jadi kirim bundle saja.
+      // Server mencatat komposisi alat untuk pesanan paket.
       const sourceItems = isBundleMode
         ? [
             {
@@ -1120,7 +1111,7 @@ Mohon konfirmasi pesanan saya ya!`;
                   ) : branches.length === 0 ? (
                     <div className="p-4 rounded-xl border border-amber-200 bg-amber-50">
                       <p className="text-xs text-amber-800 font-medium">
-                        Maaf, stok produk ini sedang tidak tersedia di semua cabang.
+                        Belum ada cabang pengambilan untuk pesanan ini.
                       </p>
                     </div>
                   ) : (
@@ -1163,15 +1154,6 @@ Mohon konfirmasi pesanan saya ya!`;
                                   )}
                                 </div>
                               </div>
-                              <span
-                                className={`shrink-0 text-[10px] font-bold px-2 py-1 rounded-full ${
-                                  (b.stock || 0) > 0
-                                    ? "bg-emerald-100 text-emerald-700"
-                                    : "bg-stone-100 text-stone-500"
-                                }`}
-                              >
-                                {b.stock > 0 ? `Tersedia ${b.stock}` : "Habis"}
-                              </span>
                             </div>
                           </button>
                         );

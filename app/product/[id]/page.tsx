@@ -7,7 +7,6 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
-import { getInventoryStatus } from "@/lib/catalog-context";
 import { Markdown } from "@/components/ui/markdown";
 import {
   Heart,
@@ -1123,6 +1122,7 @@ const filteredReviews = getFilteredReviews(reviews, activeFilter);
       </div>
     );
 
+  const isAvailable = product.is_active !== false && product.is_available !== false;
   const handleAddToCart = () => {
     addToCart({
       id: product.id,
@@ -1172,8 +1172,6 @@ background: "#0f766e",
     router.push(`/booking?id=${id}&quantity=${quantity}${dateQuery}`);
   };
 
-  const inventory = getInventoryStatus(product.id);
-  const isAvailable = inventory.availableUnits > 0;
   const pricePerNight = Number(product.price_per_night || 0);
   const allImages = [product.image_url, ...(product.gallery_urls || [])].filter(
     Boolean,
@@ -1296,13 +1294,15 @@ background: "#0f766e",
             {!showSelection ? (
               <Button
                 onClick={() => setShowSelection(true)}
+                disabled={!isAvailable}
                 className="flex-1 bg-forest hover:bg-forest-dark font-bold h-12 rounded-xl text-white"
               >
-                Sewa Sekarang
+                {isAvailable ? "Sewa Sekarang" : "Tidak tersedia"}
               </Button>
             ) : (
               <Button
                 onClick={handleDirectBooking}
+                disabled={!isAvailable}
                 className="flex-1 bg-forest hover:bg-forest-dark font-bold h-12 rounded-xl text-white shadow-sm"
               >
                 Konfirmasi Sewa
@@ -1529,6 +1529,7 @@ background: "#0f766e",
               <div className="space-y-2">
                 <Button
                   onClick={handleAddToCart}
+                  disabled={!isAvailable}
                   variant="outline"
                   className="w-full font-bold h-11 rounded-xl border-forest text-forest hover:bg-forest-tint hover:text-forest"
                 >
@@ -1536,9 +1537,10 @@ background: "#0f766e",
                 </Button>
                 <Button
                   onClick={handleDirectBooking}
+                  disabled={!isAvailable}
                   className="w-full bg-forest hover:bg-forest-dark font-bold h-11 rounded-xl shadow-sm"
                 >
-                  Sewa Langsung
+                  {isAvailable ? "Sewa Langsung" : "Tidak tersedia"}
                 </Button>
               </div>
 

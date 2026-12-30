@@ -45,7 +45,7 @@ function todayJakarta(): string {
   return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Jakarta' }).format(new Date())
 }
 
-// GET ?catalog=1&branchId=...  -> katalog POS dengan stok cabang
+// GET ?catalog=1 -> katalog alat rental POS
 // GET ?date=YYYY-MM-DD&branchId=... -> rekap transaksi kasir tanggal itu
 export async function GET(request: NextRequest) {
   const guard = await requireAdmin()
@@ -61,7 +61,7 @@ export async function GET(request: NextRequest) {
     if (searchParams.get('catalog') === '1') {
       const { data, error } = await supabaseAdmin
         .from('equipment')
-        .select('id, name, brand, description, capacity, weight_kg, dimensions, material, weather_rating, specifications, image_url, price_per_night, price_per_day, stock_quantity, is_available, is_active, category_id')
+        .select('id, name, brand, description, capacity, weight_kg, dimensions, material, weather_rating, specifications, image_url, price_per_night, price_per_day, is_available, is_active, category_id')
         .or('is_active.is.null,is_active.eq.true')
         .order('name', { ascending: true })
 
@@ -73,17 +73,6 @@ export async function GET(request: NextRequest) {
       const categoryNameById = new Map<string, string>(
         (categories || []).map((c: any) => [c.id, c.name]),
       )
-
-      // Stok per cabang bila baris branch_inventory ada; selain itu
-      // fallback ke stock_quantity global (cabang belum diinventaris).
-      let branchStock = new Map<string, number>()
-      if (branchId) {
-        const { data: inv } = await supabaseAdmin
-          .from('branch_inventory')
-          .select('equipment_id, quantity')
-          .eq('branch_id', branchId)
-        branchStock = new Map((inv || []).map((r: any) => [r.equipment_id, Number(r.quantity) || 0]))
-      }
 
       const catalog = (data || []).map((eq: any) => ({
         id: eq.id,
@@ -99,7 +88,8 @@ export async function GET(request: NextRequest) {
         category_name: eq.category_id ? categoryNameById.get(eq.category_id) || null : null,
         image_url: eq.image_url,
         unit_price: unitPriceOf(eq),
-        stock: branchId && branchStock.has(eq.id) ? branchStock.get(eq.id)! : Number(eq.stock_quantity) || 0,
+        stock: null,
+        unlimitedStock: true,
         is_available: eq.is_available !== false,
       }))
 
@@ -208,34 +198,26 @@ export async function POST(request: NextRequest) {
     const qtyById = new Map<string, number>()
     const noteById = new Map<string, string>()
     for (const it of itemsIn) {
-      const qty = Math.round(Number(it.quantity) || 0)
-      if (!it.equipment_id || qty < 1) {
+      const id = String(it?.equipment_id || '')
+      const qty = Number(it?.quantity)
+      const totalQty = (qtyById.get(id) || 0) + qty
+      if (!id || !Number.isInteger(qty) || qty < 1 || totalQty > 2_147_483_647) {
         return NextResponse.json({ error: 'Jumlah item tidak valid' }, { status: 400 })
       }
-      qtyById.set(String(it.equipment_id), (qtyById.get(String(it.equipment_id)) || 0) + qty)
+      qtyById.set(id, totalQty)
       const itemNote = String(it.note || '').trim()
-      if (itemNote) noteById.set(String(it.equipment_id), itemNote)
+      if (itemNote) noteById.set(id, itemNote)
     }
 
-    // Ambil harga dan stok terbaru dari DB, abaikan harga dari klien.
+    // Ambil harga dan status produk terbaru dari DB, abaikan harga dari klien.
     const ids = [...qtyById.keys()]
     const { data: equipments, error: eqErr } = await supabaseAdmin
       .from('equipment')
-      .select('id, name, price_per_night, price_per_day, stock_quantity, is_available, is_active')
+      .select('id, name, price_per_night, price_per_day, is_available, is_active')
       .in('id', ids)
     if (eqErr) return NextResponse.json({ error: eqErr.message }, { status: 500 })
     if (!equipments || equipments.length !== ids.length) {
       return NextResponse.json({ error: 'Produk tidak ditemukan' }, { status: 400 })
-    }
-
-    let branchStock = new Map<string, { id: string; quantity: number }>()
-    if (branchId) {
-      const { data: inv } = await supabaseAdmin
-        .from('branch_inventory')
-        .select('id, equipment_id, quantity')
-        .eq('branch_id', branchId)
-        .in('equipment_id', ids)
-      branchStock = new Map((inv || []).map((r: any) => [r.equipment_id, r]))
     }
 
     const items: any[] = []
@@ -245,14 +227,6 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: `Produk ${eq.name} tidak tersedia` }, { status: 400 })
       }
       const qty = qtyById.get(eq.id)!
-      const branchRow = branchStock.get(eq.id)
-      const available = branchRow ? Number(branchRow.quantity) || 0 : Number(eq.stock_quantity) || 0
-      if (qty > available) {
-        return NextResponse.json(
-          { error: `Stok ${eq.name} tidak mencukupi`, detail: `Butuh ${qty} unit, tersedia ${available} unit` },
-          { status: 400 },
-        )
-      }
       const unitPrice = unitPriceOf(eq)
       const lineSubtotal = unitPrice * qty * rentalDays
       subtotal += lineSubtotal
@@ -344,24 +318,6 @@ export async function POST(request: NextRequest) {
       // Rollback booking yatim, sama seperti /api/bookings/create.
       await supabaseAdmin.from('bookings').delete().eq('id', booking.id)
       return NextResponse.json({ error: itemsErr.message }, { status: 500 })
-    }
-
-    // Kurangi stok: baris cabang bila ada, selain itu stok global.
-    for (const it of items) {
-      const branchRow = branchStock.get(it.equipment_id)
-      if (branchRow) {
-        await supabaseAdmin
-          .from('branch_inventory')
-          .update({ quantity: Math.max(0, Number(branchRow.quantity) - it.quantity), updated_at: new Date().toISOString() })
-          .eq('id', branchRow.id)
-      } else {
-        const eq = equipments.find((e: any) => e.id === it.equipment_id)
-        if (!eq) continue
-        await supabaseAdmin
-          .from('equipment')
-          .update({ stock_quantity: Math.max(0, (Number(eq.stock_quantity) || 0) - it.quantity) })
-          .eq('id', it.equipment_id)
-      }
     }
 
     return NextResponse.json({

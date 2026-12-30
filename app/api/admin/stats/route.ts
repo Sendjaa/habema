@@ -22,7 +22,6 @@ export async function GET() {
     let totalUsers = 0
     let newUsersThisMonth = 0
     let totalEquipment = 0
-    let lowStockItems = 0
 
     const now = new Date()
     const currentYear = now.getFullYear()
@@ -173,14 +172,10 @@ export async function GET() {
     newUsersThisMonth = newUsersCount || 0
 
     // Equipment
-    const { data: equipment } = await supabaseAdmin
+    const { count: equipmentCount } = await supabaseAdmin
       .from('equipment')
-      .select('id, stock_quantity')
-
-    if (equipment) {
-      totalEquipment = equipment.length
-      lowStockItems = equipment.filter((e: any) => (e.stock_quantity || 0) <= 3).length
-    }
+      .select('id', { count: 'exact', head: true })
+    totalEquipment = equipmentCount || 0
 
     // Ringkasan uang menunggu vs hangus + komposisi metode bayar (yang lunas).
     let pendingRevenue = 0
@@ -231,7 +226,7 @@ export async function GET() {
         totalUsers,
         newUsersThisMonth,
         totalEquipment,
-        lowStockItems,
+        lowStockItems: 0,
         recentBookings,
         revenueByStatus,
         dailyRevenue,
