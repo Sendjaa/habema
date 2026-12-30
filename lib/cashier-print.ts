@@ -68,6 +68,7 @@ export interface ReceiptData {
   change: number;
   customer_name: string;
   payment_label: string;
+  notes?: string;
   created_at?: string;
   start_date?: string;
   end_date?: string;
@@ -75,6 +76,31 @@ export interface ReceiptData {
 
 export const formatRp = (n: number) =>
   new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumFractionDigits: 0 }).format(n || 0);
+
+export const CASHIER_RECEIPT_NOTES_MARKER = "\nCatatan struk: ";
+
+export function parseCashierBookingNote(value: string) {
+  const markerIndex = value.indexOf(CASHIER_RECEIPT_NOTES_MARKER);
+  if (markerIndex >= 0) {
+    return {
+      metadata: value.slice(0, markerIndex),
+      notes: value.slice(markerIndex + CASHIER_RECEIPT_NOTES_MARKER.length).trim(),
+    };
+  }
+
+  // Struk lama menyimpan catatan langsung setelah info pembayaran dan referensi.
+  const metadata = value.match(/^\[KASIR\] [^;\n]+?, dibayar Rp[\d.]+(?:; kembalian Rp[\d.]+(?=; |$))?(?:; diskon Rp[\d.]+(?=; |$))?(?:; ref [^;\n]+)?(?=; |$)/)?.[0] || "";
+  return { metadata, notes: value.slice(metadata.length).replace(/^; /, "").trim() };
+}
+
+export function formatCashierRentalDate(value: string, month: "2-digit" | "short" = "2-digit") {
+  return new Date(value).toLocaleDateString("id-ID", {
+    timeZone: "Asia/Jakarta",
+    day: month === "short" ? "numeric" : "2-digit",
+    month,
+    year: "numeric",
+  });
+}
 
 // =====================================================================
 // ESC/POS (Bluetooth direct)
@@ -207,10 +233,8 @@ export function buildEscPosBytes(
   text(`No. ${receipt.booking.id.slice(0, 8)}${dateText ? `  ${dateText}` : ""}\n`);
   text(`Pelanggan: ${receipt.customer_name}\n`);
   text(`Bayar: ${receipt.payment_label}\n`);
-  const fmtReceiptDate = (s?: string) =>
-    s ? new Date(s).toLocaleDateString("id-ID", { day: "2-digit", month: "2-digit", year: "numeric" }) : "";
-  if (receipt.start_date) push(...rowBytes("Sewa", fmtReceiptDate(receipt.start_date), width));
-  if (receipt.end_date) push(...rowBytes("Pengembalian", fmtReceiptDate(receipt.end_date), width));
+  if (receipt.start_date) push(...rowBytes("Sewa", formatCashierRentalDate(receipt.start_date), width));
+  if (receipt.end_date) push(...rowBytes("Pengembalian", formatCashierRentalDate(receipt.end_date), width));
   text(`${"-".repeat(width)}\n`);
 
   for (const item of receipt.items) {
@@ -230,6 +254,15 @@ export function buildEscPosBytes(
   push(...rowBytes("Dibayar", formatRp(receipt.amount_paid), width));
   push(...rowBytes("Kembalian", formatRp(receipt.change), width));
   text(`${"-".repeat(width)}\n`);
+
+  const notes = receipt.notes?.trim();
+  if (notes) {
+    text("Catatan:\n");
+    for (const paragraph of notes.split(/\r?\n/)) {
+      for (const line of wrapText(paragraph, width)) text(`${line}\n`);
+    }
+    text(`${"-".repeat(width)}\n`);
+  }
 
   push(ESC, 0x61, 1); // align center for footer
   for (const line of wrapText(settings.footer || "Terima kasih sudah menyewa di Habema.", width)) text(`${line}\n`);

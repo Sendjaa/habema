@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAdmin } from '@/lib/admin-auth'
+import { CASHIER_RECEIPT_NOTES_MARKER } from '@/lib/cashier-print'
 
 // =====================================================================
 // Kasir admin: transaksi walk-in + rekap harian.
@@ -277,6 +278,10 @@ export async function POST(request: NextRequest) {
       .filter((it: any) => it.note)
       .map((it: any) => `${it.name}: ${it.note}`)
       .join('; ')
+    const receiptNotes = [
+      String(body.notes || '').trim(),
+      itemNoteText ? `Catatan item: ${itemNoteText}` : '',
+    ].filter(Boolean).join('\n')
     const refNumber = String(body.ref_number || '').trim()
     const notesParts = [
       `[KASIR] ${paymentMethod}, dibayar Rp${amountPaid.toLocaleString('id-ID')}`,
@@ -286,8 +291,6 @@ export async function POST(request: NextRequest) {
       // dicatat di customer_note. total_cost tetap sudah setelah diskon.
       discountAmount > 0 ? `diskon Rp${discountAmount.toLocaleString('id-ID')}` : null,
       refNumber ? `ref ${refNumber}` : null,
-      itemNoteText ? `Catatan item: ${itemNoteText}` : null,
-      body.notes ? String(body.notes).trim() : null,
     ].filter(Boolean)
 
     const orderData = {
@@ -306,7 +309,7 @@ export async function POST(request: NextRequest) {
       customer_phone: customerPhone || null,
       customer_id_type: body.customer_id_type ? String(body.customer_id_type) : null,
       customer_id_number: body.customer_id_number ? String(body.customer_id_number).trim() || null : null,
-      customer_note: notesParts.join('; '),
+      customer_note: notesParts.join('; ') + (receiptNotes ? CASHIER_RECEIPT_NOTES_MARKER + receiptNotes : ''),
       pickup_branch_id: branchId,
       pickup_branch_name: branchName,
       return_branch_id: branchId,
@@ -366,6 +369,7 @@ export async function POST(request: NextRequest) {
         amount_paid: amountPaid,
         change,
         payment_status: paymentStatus,
+        notes: receiptNotes || undefined,
       },
     })
   } catch (e: any) {

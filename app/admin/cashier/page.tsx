@@ -12,6 +12,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Bluetooth, Copy, Loader2, Minus, Pause, Play, Plus, Printer, QrCode, Search, Settings, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import {
+  formatCashierRentalDate,
   loadCashierSettings,
   printReceiptBluetooth,
   type CashierSettings,
@@ -114,6 +115,7 @@ interface Receipt {
   payment_status: string;
   customer_name: string;
   payment_label: string;
+  notes?: string;
   created_at?: string;
 }
 
@@ -649,13 +651,13 @@ export default function CashierPage() {
                   {receipt.start_date && (
                     <div className="flex justify-between gap-3">
                       <dt className="text-stone-600">Tanggal Sewa</dt>
-                      <dd className="text-stone-900">{new Date(receipt.start_date).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" })}</dd>
+                      <dd className="text-stone-900">{formatCashierRentalDate(receipt.start_date, "short")}</dd>
                     </div>
                   )}
                   {receipt.end_date && (
                     <div className="flex justify-between gap-3">
                       <dt className="text-stone-600">Tanggal Pengembalian</dt>
-                      <dd className="text-stone-900">{new Date(receipt.end_date).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" })}</dd>
+                      <dd className="text-stone-900">{formatCashierRentalDate(receipt.end_date, "short")}</dd>
                     </div>
                   )}
                   {receipt.discount_amount > 0 && (
