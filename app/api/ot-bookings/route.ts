@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createServerSupabaseClient } from '@/lib/supabaseServer'
+import { supabaseAdmin } from '@/lib/supabaseAdmin'
 import type { OtBooking, PaginatedResponse } from '@/lib/opentrip-types'
 
 export async function GET(request: NextRequest) {
@@ -24,7 +25,8 @@ export async function GET(request: NextRequest) {
       .from('ot_bookings')
       .select(`
         *,
-        trip:ot_trips(id, title, slug, featured_image, final_price, departure_date, return_date, destination)
+        trip:ot_trips(id, title, slug, featured_image, final_price, departure_date, return_date, destination),
+        payments:ot_payments(amount, status, scheme:metadata->>scheme)
       `, { count: 'exact' })
       .eq('user_id', user.id)
       .range(from, to)
@@ -84,7 +86,7 @@ export async function POST(request: NextRequest) {
     } = body
 
     // Validation
-    if (!trip_id || !total_participants || total_participants <= 0) {
+    if (!trip_id || !Number.isSafeInteger(total_participants) || total_participants <= 0) {
       return NextResponse.json(
         { success: false, error: 'Trip ID dan jumlah peserta wajib diisi' },
         { status: 400 }
@@ -120,10 +122,11 @@ export async function POST(request: NextRequest) {
     }
 
     // Use DB function to count available slots (includes pending slot locks)
-    const { data: slotsData } = await (supabase as any)
+    const { data: availableSlots, error: slotsError } = await (supabaseAdmin as any)
       .rpc('count_available_slots', { p_trip_id: trip.id })
-      .single()
-    const availableSlots = slotsData?.count_available_slots ?? 0
+    if (slotsError || !Number.isInteger(availableSlots)) {
+      throw new Error(slotsError?.message || 'Respons kuota trip tidak valid')
+    }
 
     if (total_participants > availableSlots) {
       return NextResponse.json(
@@ -139,20 +142,31 @@ export async function POST(request: NextRequest) {
         .from('ot_meeting_points')
         .select('price_adjustment')
         .eq('id', meeting_point_id)
-        .single()
-      meetingPointAdjustment = Number(mp?.price_adjustment ?? 0)
+        .eq('trip_id', trip.id)
+        .eq('is_active', true)
+        .maybeSingle()
+      if (!mp) {
+        return NextResponse.json({ success: false, error: 'Titik kumpul tidak tersedia untuk trip ini' }, { status: 400 })
+      }
+      meetingPointAdjustment = Number(mp.price_adjustment)
     }
 
     // Rental add-ons total
     let rentalAddonsPayload: any[] = []
     let addonsTotal = 0
     if (Array.isArray(rental_addon_ids) && rental_addon_ids.length > 0) {
-      const { data: addons } = await (supabase as any)
+      const addonIds = [...new Set(rental_addon_ids)]
+      const { data: addons, error: addonError } = await (supabase as any)
         .from('ot_rental_addons')
-        .select('id, equipment_id, quantity, price_per_unit, is_active')
-        .in('id', rental_addon_ids)
-      rentalAddonsPayload = (addons || [])
-        .filter((a: any) => a.is_active)
+        .select('id, equipment_id, quantity, price_per_unit')
+        .eq('trip_id', trip.id)
+        .eq('is_active', true)
+        .in('id', addonIds)
+      if (addonError) throw addonError
+      if (addons?.length !== addonIds.length) {
+        return NextResponse.json({ success: false, error: 'Add-on tidak tersedia untuk trip ini' }, { status: 400 })
+      }
+      rentalAddonsPayload = addons
         .map((a: any) => ({
           addon_id: a.id,
           equipment_id: a.equipment_id,
@@ -163,7 +177,7 @@ export async function POST(request: NextRequest) {
     }
 
     // Calculate pricing
-    const basePrice = trip.final_price + meetingPointAdjustment
+    const basePrice = Number(trip.final_price) + meetingPointAdjustment
     const subtotal_price = basePrice * total_participants + addonsTotal
     const tax_amount = 0 // Can be calculated based on tax rules
     const discount_amount = 0
@@ -200,12 +214,15 @@ export async function POST(request: NextRequest) {
       expires_at: expiresAt,
     }
 
-    const { data, error } = await (supabase as any)
+    const { data, error } = await (supabaseAdmin as any)
       .from('ot_bookings')
       .insert(insertData)
       .select()
       .single()
 
+    if (error?.code === 'PT409') {
+      return NextResponse.json({ success: false, error: error.message }, { status: 409 })
+    }
     if (error) throw new Error(error.message)
 
     return NextResponse.json({ success: true, data }, { status: 201 })

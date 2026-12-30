@@ -580,6 +580,10 @@ export default function OpenTripDetailPage() {
   const handleBookingSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!trip) return;
+    if (createdBooking) {
+      window.location.assign("/account/opentrips");
+      return;
+    }
     if (!termsAgreed) {
       setSubmitError("Anda harus menyetujui Syarat & Ketentuan sebelum melanjutkan.");
       return;
@@ -626,6 +630,8 @@ export default function OpenTripDetailPage() {
       const bookingId = bookingJson.data?.id as string;
       const bookingCode = (bookingJson.data?.booking_code as string) ?? "";
 
+      setCreatedBooking({ id: bookingId, code: bookingCode });
+
       // Set slot lock expiry (30 minutes from now)
       setSlotLockExpiresAt(new Date(Date.now() + 30 * 60 * 1000));
 
@@ -645,12 +651,38 @@ export default function OpenTripDetailPage() {
       const payJson = await payRes.json().catch(() => ({}));
       if (!payRes.ok || !payJson.success) {
         throw new Error(
-          payJson.error || "Gagal memproses pembayaran. Silakan coba lagi."
+          `${payJson.error || "Gagal memproses pembayaran."} Lanjutkan dari riwayat Open Trip.`
         );
       }
 
-      setCreatedBooking({ id: bookingId, code: bookingCode });
       setPaidStatus(paymentScheme === "dp" ? "dp" : "lunas");
+
+      const snap = typeof window !== "undefined" ? (window as any).snap : null;
+      if (snap && payJson.token && !payJson.mock) {
+        setBookingOpen(false);
+        snap.pay(payJson.token, {
+          onSuccess: () => {
+            window.location.href = `/payment/finish?order_id=${encodeURIComponent(payJson.orderId)}`;
+          },
+          onPending: () => {
+            window.location.href = `/payment/finish?order_id=${encodeURIComponent(payJson.orderId)}`;
+          },
+          onError: () => {
+            window.location.href = `/payment/finish?order_id=${encodeURIComponent(payJson.orderId)}`;
+          },
+          onClose: () => {
+            setBookingSubmitted(true);
+            setBookingOpen(true);
+          },
+        });
+        return;
+      }
+
+      if (payJson.redirect_url) {
+        window.location.href = payJson.redirect_url;
+        return;
+      }
+
       setBookingSubmitted(true);
     } catch (error) {
       setSubmitError(
@@ -1390,22 +1422,16 @@ export default function OpenTripDetailPage() {
                     </span>
                   </p>
                   <p className="text-xs text-muted-foreground leading-relaxed">
-                    Tim operasional Habema akan mengirimkan tautan pembayaran{" "}
-                    <strong>{formatRupiah(totalPayNow)}</strong>{" "}
-                    {couponDiscount > 0 && selectedCoupon
-                      ? `dengan kupon ${selectedCoupon.code}. `
-                      : ""}
-                    ke WhatsApp{" "}
-                    <strong>{whatsapp}</strong>.
+                    Lanjutkan pembayaran dari riwayat Open Trip.
                   </p>
                 </div>
 
                 <button
                   type="button"
-                  onClick={() => setBookingOpen(false)}
+                  onClick={() => window.location.assign("/account/opentrips")}
                   className="w-full h-11 bg-forest hover:bg-forest-dark text-primary-foreground text-xs  font-bold font-sanstracking-wider cursor-pointer"
                 >
-                  Selesai
+                  Lihat Riwayat Open Trip
                 </button>
               </div>
             ) : (

@@ -1,5 +1,5 @@
 import { NextResponse, NextRequest } from 'next/server'
-import { verifyMidtransSignature } from '@/lib/midtrans'
+import { checkTransactionStatus, verifyMidtransSignature } from '@/lib/midtrans'
 import { supabaseAdmin } from '@/lib/supabaseAdmin'
 
 // Minimal Booking type to satisfy server-side typings for webhook updates
@@ -93,6 +93,46 @@ export async function POST(request: NextRequest) {
       // Test notification dari Midtrans — return 200 tanpa proses
       console.log('[webhook] Test notification received, returning OK')
       return NextResponse.json({ message: 'Webhook received' }, { status: 200 })
+    }
+
+    if (typeof order_id === 'string' && order_id.startsWith('OT-')) {
+      const latest = await checkTransactionStatus(order_id)
+      if (!latest.success || typeof latest.status !== 'string') {
+        return NextResponse.json({ error: 'Open Trip payment verification failed' }, { status: 500 })
+      }
+
+      const openTripStatuses: Record<string, string> = {
+        settlement: 'completed',
+        capture: latest.fraud_status === 'accept' ? 'completed' : 'pending',
+        pending: 'pending',
+        deny: 'failed',
+        cancel: 'failed',
+        expire: 'failed',
+        refund: 'refunded',
+      }
+      const openTripStatus = Object.hasOwn(openTripStatuses, latest.status)
+        ? openTripStatuses[latest.status]
+        : undefined
+
+      if (openTripStatus) {
+        const amount = Number(gross_amount)
+        if (!Number.isFinite(amount) || amount <= 0) {
+          return NextResponse.json({ error: 'Invalid Open Trip payment amount' }, { status: 400 })
+        }
+
+        const { data: processed, error } = await (supabaseAdmin as any).rpc('apply_ot_payment_event', {
+          p_order_id: order_id,
+          p_status: openTripStatus,
+          p_amount: amount,
+          p_payment_type: typeof payment_type === 'string' ? payment_type : null,
+        })
+        if (error || !processed) {
+          console.error('[webhook] Open Trip reconciliation failed:', order_id, error?.message)
+          return NextResponse.json({ error: 'Open Trip payment reconciliation failed' }, { status: 500 })
+        }
+      }
+
+      return NextResponse.json({ message: 'Open Trip webhook processed' })
     }
 
     // 2) Map transaction_status ke payment_status kita

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createServerSupabaseClient } from '@/lib/supabaseServer'
+import { supabaseAdmin } from '@/lib/supabaseAdmin'
 import type { OtBooking } from '@/lib/opentrip-types'
 
 export async function GET(
@@ -85,6 +86,25 @@ export async function PUT(
 
     const body = await request.json()
 
+    if (!isAdmin) {
+      if (body?.booking_status !== 'cancelled' || Object.keys(body).some(
+        (key) => key !== 'booking_status' && key !== 'cancelled_reason'
+      )) {
+        return NextResponse.json({ success: false, error: 'Pelanggan hanya dapat membatalkan booking' }, { status: 403 })
+      }
+
+      const { data, error } = await (supabaseAdmin as any).rpc('cancel_pending_ot_booking', {
+        p_booking_id: id,
+        p_user_id: user.id,
+        p_reason: typeof body.cancelled_reason === 'string' ? body.cancelled_reason.trim().slice(0, 500) : null,
+      })
+      if (error) throw error
+      if (!data) {
+        return NextResponse.json({ success: false, error: 'Booking ini tidak dapat dibatalkan' }, { status: 409 })
+      }
+      return NextResponse.json({ success: true, data })
+    }
+
     // Build update data
     const updateData: Record<string, unknown> = {}
     if (body.booking_status !== undefined) updateData.booking_status = body.booking_status
@@ -108,7 +128,7 @@ export async function PUT(
       updateData.completed_at = new Date().toISOString()
     }
 
-    const { data, error } = await (supabase as any)
+    const { data, error } = await (supabaseAdmin as any)
       .from('ot_bookings')
       .update(updateData)
       .eq('id', id)

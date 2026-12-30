@@ -1,6 +1,6 @@
 "use client";
 
-import { formatRp, type CashierSettings, type ReceiptData } from "@/lib/cashier-print";
+import { formatCashierRentalDate, formatRp, type CashierSettings, type ReceiptData } from "@/lib/cashier-print";
 
 // Preview struk kasir sekaligus area cetak browser. Lebar mengikuti
 // pengaturan kertas (58mm/80mm) dan @page diatur per ukuran terpilih.
@@ -12,6 +12,7 @@ export function ReceiptPreview({
   settings: CashierSettings;
 }) {
   const paperMm = settings.paper === "58" ? 58 : 80;
+  const notes = receipt.notes?.trim();
   const dateText = receipt.created_at
     ? new Date(receipt.created_at).toLocaleString("id-ID", {
         day: "2-digit",
@@ -48,10 +49,10 @@ export function ReceiptPreview({
       <p>Pelanggan: {receipt.customer_name}</p>
       <p>Bayar: {receipt.payment_label}</p>
       {receipt.start_date && (
-        <p>Tanggal Sewa: {new Date(receipt.start_date).toLocaleDateString("id-ID", { day: "2-digit", month: "2-digit", year: "numeric" })}</p>
+        <p>Tanggal Sewa: {formatCashierRentalDate(receipt.start_date)}</p>
       )}
       {receipt.end_date && (
-        <p>Tanggal Pengembalian: {new Date(receipt.end_date).toLocaleDateString("id-ID", { day: "2-digit", month: "2-digit", year: "numeric" })}</p>
+        <p>Tanggal Pengembalian: {formatCashierRentalDate(receipt.end_date)}</p>
       )}
 
       <div className="border-t border-dashed border-black my-2" />
@@ -79,6 +80,12 @@ export function ReceiptPreview({
       <div className="flex justify-between"><span>Kembalian</span><span>{formatRp(receipt.change)}</span></div>
 
       <div className="border-t border-dashed border-black my-2" />
+      {notes && (
+        <>
+          <p className="whitespace-pre-wrap break-words">Catatan: {notes}</p>
+          <div className="border-t border-dashed border-black my-2" />
+        </>
+      )}
       <p className="text-center">{settings.footer.trim() || "Terima kasih sudah menyewa di Habema."}</p>
       <p className="text-center">Mohon kembalikan alat sesuai tanggal sewa.</p>
     </div>

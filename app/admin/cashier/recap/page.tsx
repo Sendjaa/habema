@@ -11,7 +11,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Bluetooth, Loader2, Printer, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import {
+  formatCashierRentalDate,
   loadCashierSettings,
+  parseCashierBookingNote,
   printReceiptBluetooth,
   type CashierSettings,
 } from "@/lib/cashier-print";
@@ -54,6 +56,7 @@ interface Receipt {
   change: number;
   customer_name: string;
   payment_label: string;
+  notes?: string;
   created_at?: string;
   start_date?: string;
   end_date?: string;
@@ -131,13 +134,13 @@ export default function CashierRecapPage() {
   }, []);
 
   const receiptFromTransaction = (t: RecapTransaction): Receipt => {
-    const kasirNote = t.customer_note || t.notes || "";
-    const paidMatch = kasirNote.match(/dibayar Rp([\d.]+)/);
+    const { metadata, notes } = parseCashierBookingNote(t.customer_note || t.notes || "");
+    const paidMatch = metadata.match(/dibayar Rp([\d.]+)/);
     const amountPaid = paidMatch ? parseInt(paidMatch[1].replace(/\./g, ""), 10) || 0 : 0;
     const rentalTotal = Number(t.total_cost) || 0;
     const depositAmount = Number(t.deposit_amount) || 0;
     // Kolom discount_amount tidak ada di skema bookings, kasir mencatatnya di customer_note.
-    const discountMatch = kasirNote.match(/diskon Rp([\d.]+)/);
+    const discountMatch = metadata.match(/diskon Rp([\d.]+)/);
     const discountAmount = discountMatch
       ? parseInt(discountMatch[1].replace(/\./g, ""), 10) || 0
       : Number(t.discount_amount) || 0;
@@ -159,6 +162,7 @@ export default function CashierRecapPage() {
       change: Math.max(0, amountPaid - (rentalTotal + depositAmount)),
       customer_name: t.customer_full_name || "Pelanggan kasir",
       payment_label: (t.payment_method || "Kasir").replace(/^Kasir /, ""),
+      notes,
       created_at: t.created_at,
       start_date: t.start_date || undefined,
       end_date: t.end_date || undefined,
@@ -303,9 +307,9 @@ export default function CashierRecapPage() {
                           </p>
                           {(t.start_date || t.end_date) && (
                             <p className="text-[11px] text-stone-400">
-                              Sewa {t.start_date ? new Date(t.start_date).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" }) : "-"}
+                              Sewa {t.start_date ? formatCashierRentalDate(t.start_date, "short") : "-"}
                               {" s/d "}
-                              {t.end_date ? new Date(t.end_date).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" }) : "-"}
+                              {t.end_date ? formatCashierRentalDate(t.end_date, "short") : "-"}
                             </p>
                           )}
                           <p className="mt-1 flex flex-wrap items-center gap-1.5">
