@@ -188,7 +188,7 @@ export async function POST(request: NextRequest) {
     let saved = false
     try {
       const [previous] = await conn.db
-        .select({ imageUrl: activities.imageUrl })
+        .select({ imageUrl: activities.imageUrl, slug: activities.slug })
         .from(activities)
         .where(eq(activities.id, id))
 
@@ -207,7 +207,7 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: 'File terlalu besar — maksimal 3MB' }, { status: 400 })
       }
 
-      uploaded = await storeActivityImage(previous.slug as string, file)
+      uploaded = await storeActivityImage(previous.slug || id, file)
       const [row] = await conn.db
         .update(activities)
         .set({ imageUrl: uploaded, updatedAt: new Date() })

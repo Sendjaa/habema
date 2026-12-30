@@ -32,14 +32,13 @@ export function EditAddressForm() {
     const fetchAddress = async () => {
       if (!id) return
       try {
-        const { data, error } = await supabase
-          .from("addresses")
+        const { data, error } = await (supabase as any).from("addresses")
           .select("*")
           .eq("id", id)
           .single()
 
         if (error) throw error
-        setAddress(data)
+        setAddress(data as unknown as Address)
       } catch (err) {
         toast.error("Gagal memuat alamat")
         router.push("/account/addresses")
@@ -57,8 +56,7 @@ export function EditAddressForm() {
     
     setSaving(true)
     try {
-      const { error } = await supabase
-        .from("addresses")
+      const { error } = await (supabase as any).from("addresses")
         .update({
           label: address.label,
           recipient_name: address.recipient_name,
@@ -82,7 +80,7 @@ export function EditAddressForm() {
           ...address,
           recipient: address.recipient_name,
         };
-        const newPrev = prev.map((a) =>
+        const newPrev = prev.map((a: any) =>
           a.id === updatedAddr.id ? updatedAddr : a
         );
         localStorage.setItem("habema_addresses", JSON.stringify(newPrev));

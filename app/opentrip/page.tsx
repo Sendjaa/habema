@@ -140,10 +140,6 @@ interface OpenTripContent {
   reviews: ParticipantReview[];
 }
 
-interface OpenTripPageProps {
-  trips?: OtTrip[];
-}
-
 const EMPTY_TRIPS: OtTrip[] = [];
 
 // ==========================================
@@ -414,12 +410,10 @@ function ReviewCard({ rev }: { rev: ParticipantReview }) {
 // ==========================================
 // 4. KOMPONEN UTAMA HALAMAN OPEN TRIP
 // ==========================================
-export default function OpenTripPage({ trips: initialTrips = EMPTY_TRIPS }: OpenTripPageProps) {
+export default function OpenTripPage() {
   // Daftar jadwal dari database (diisi lewat /api/ot-trips)
-  const [trips, setTrips] = useState<OtTrip[]>(initialTrips);
-  const [isLoadingTrips, setIsLoadingTrips] = useState<boolean>(
-    initialTrips.length === 0
-  );
+  const [trips, setTrips] = useState<OtTrip[]>(EMPTY_TRIPS);
+  const [isLoadingTrips, setIsLoadingTrips] = useState(true);
   const [tripsError, setTripsError] = useState<string | null>(null);
 
   // Konten operasional dari database (voucher, gear, FAQ, galeri, testimoni)
@@ -461,9 +455,8 @@ export default function OpenTripPage({ trips: initialTrips = EMPTY_TRIPS }: Open
   const movedDistanceRef = useRef<number>(0);
   const [activePhotoIndex, setActivePhotoIndex] = useState<number | null>(null);
 
-  // Ambil jadwal dari API saat prop tidak diisi (route /opentrip)
+  // Ambil jadwal dari API.
   useEffect(() => {
-    if (initialTrips.length > 0) return;
     let cancelled = false;
 
     const loadTrips = async () => {
@@ -491,7 +484,7 @@ export default function OpenTripPage({ trips: initialTrips = EMPTY_TRIPS }: Open
     return () => {
       cancelled = true;
     };
-  }, [initialTrips]);
+  }, []);
 
   // Ambil konten operasional (voucher, gear, FAQ, galeri, testimoni)
   useEffect(() => {
@@ -696,7 +689,7 @@ export default function OpenTripPage({ trips: initialTrips = EMPTY_TRIPS }: Open
     const voucher = vouchers.find((v) => v.code === appliedVoucherCode);
     if (!voucher || participantCount < voucher.minParticipants) return 0;
     return voucher.discountAmount;
-  }, [appliedVoucherCode, participantCount]);
+  }, [appliedVoucherCode, participantCount, vouchers]);
 
   // Kalkulasi Total Biaya pada Modal Booking
   const calculatedTotal = useMemo(() => {
@@ -707,7 +700,7 @@ export default function OpenTripPage({ trips: initialTrips = EMPTY_TRIPS }: Open
     }, 0);
     const subtotal = (activeTrip.final_price + gearPerPerson) * participantCount;
     return Math.max(0, subtotal - activeVoucherDiscount);
-  }, [activeTrip, selectedGearIds, participantCount, activeVoucherDiscount]);
+  }, [activeTrip, selectedGearIds, participantCount, activeVoucherDiscount, gearAddons]);
 
   return (
     <div className="min-h-screen bg-white text-stone-950 font-sans selection:bg-[#183028] selection:text-[#F4F1EA]">

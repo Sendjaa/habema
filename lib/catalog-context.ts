@@ -40,7 +40,7 @@ export async function getEquipmentByCategory(categoryId: string): Promise<Equipm
     return []
   }
   
-  return (data as Equipment[]) || []
+  return (data as unknown as Equipment[]) || []
 }
 
 export async function searchEquipment(query: string): Promise<Equipment[]> {
@@ -54,7 +54,7 @@ export async function searchEquipment(query: string): Promise<Equipment[]> {
     return []
   }
 
-  return (data as Equipment[]) || []
+  return (data as unknown as Equipment[]) || []
 }
 
 // PERBAIKAN: Ganti dailyPrice menjadi price_per_night

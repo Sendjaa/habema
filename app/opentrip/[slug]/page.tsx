@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
+import { calculateOpenTripDiscount, isOpenTripDiscount, type OpenTripDiscountRow } from "@/lib/opentrip-discounts";
 import { useEffect, useState, type FormEvent } from "react";
 import { supabase } from "@/lib/supabaseClient";
 import {
@@ -20,7 +21,7 @@ import {
   ShieldCheck,
   Users,
   X,
- } from "lucide-react";
+} from "lucide-react";
 
 type DetailGalleryItem = {
   url: string;
@@ -75,6 +76,7 @@ type OpenTripDetail = {
   mandatoryGear: string[];
   notes: string[];
   pricePerPerson: number;
+  minParticipants: number;
   quotaTotal: number;
   quotaRemaining: number;
   returnDate: string;
@@ -179,7 +181,7 @@ function formatCouponValue(coupon: OpenTripCoupon): string {
     : formatRupiah(coupon.discountValue);
 }
 
-function mapCouponRow(row: any): OpenTripCoupon {
+function mapCouponRow(row: OpenTripDiscountRow): OpenTripCoupon {
   return {
     id: String(row.id),
     code: String(row.code),
@@ -305,7 +307,7 @@ function buildElevation(row: any): string {
 function mapTripRow(row: any): OpenTripDetail {
   const price = Number(row.final_price ?? row.base_price ?? 0);
   const quotaTotal = Number(row.max_participants ?? 0);
-  const quotaUsed = Number(row.current_participants ?? 0);
+  const fallbackQuota = quotaTotal - Number(row.current_participants ?? 0);
   const summary =
     typeof row.short_description === "string" &&
     row.short_description.trim().length > 0
@@ -327,8 +329,11 @@ function mapTripRow(row: any): OpenTripDetail {
       .filter(Boolean)
       .join(", "),
     elevation: buildElevation(row),
+    duration: `${Number(row.duration_days ?? 1)}H ${Number(row.duration_nights ?? 0)}M`,
     departureDate: formatDate(row.departure_date),
-    meetingPoint: meetingPoints[0]?.name ?? String(row.pickup_location ?? "Pool Habema Buah Batu, Bandung"),
+    meetingPoint:
+      meetingPoints[0]?.name ??
+      String(row.pickup_location ?? "Pool Habema Buah Batu, Bandung"),
     meetingPoints,
     rentalAddons,
     gallery: buildGallery(row),
@@ -344,8 +349,9 @@ function mapTripRow(row: any): OpenTripDetail {
       ...parseArray(row.refund_policy),
     ],
     pricePerPerson: price,
+    minParticipants: Math.max(1, Number(row.min_participants) || 1),
     quotaTotal,
-    quotaRemaining: Math.max(0, quotaTotal - quotaUsed),
+    quotaRemaining: Math.max(0, Number(row.available_slots ?? fallbackQuota)),
     returnDate: formatDate(row.return_date),
   };
 }
@@ -368,32 +374,62 @@ export default function OpenTripDetailPage() {
   const [isLoadingCoupons, setIsLoadingCoupons] = useState(true);
   const [couponsError, setCouponsError] = useState<string | null>(null);
   const [selectedCouponCode, setSelectedCouponCode] = useState("");
+
   const [bookingOpen, setBookingOpen] = useState(false);
   const [bookingSubmitted, setBookingSubmitted] = useState(false);
+
   const [fullName, setFullName] = useState("");
+  const [coordinatorNik, setCoordinatorNik] = useState("");
+  const [coordinatorGender, setCoordinatorGender] = useState<"L" | "P">("L");
+  const [coordinatorEmail, setCoordinatorEmail] = useState("");
   const [whatsapp, setWhatsapp] = useState("");
   const [emergencyContact, setEmergencyContact] = useState("");
   const [notesInput, setNotesInput] = useState("");
+
+  const [extraParticipants, setExtraParticipants] = useState<
+    Array<{
+      name: string;
+      nik: string;
+      gender: "L" | "P";
+      phone: string;
+    }>
+  >([]);
+
+  const [selectedMeetingPointId, setSelectedMeetingPointId] = useState<string | null>(null);
+  const [selectedAddonIds, setSelectedAddonIds] = useState<string[]>([]);
+  const [termsAgreed, setTermsAgreed] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [createdBooking, setCreatedBooking] = useState<{
     id: string;
     code: string | null;
   } | null>(null);
-  const [paidStatus, setPaidStatus] = useState<"dp" | "lunas" | null>(null);
-  const [selectedMeetingPointId, setSelectedMeetingPointId] = useState<string | null>(null);
-  const [selectedAddonIds, setSelectedAddonIds] = useState<string[]>([]);
-  const [participantDetails, setParticipantDetails] = useState<Array<{
-    name: string;
-    phone: string;
-    nik: string;
-    emergencyContactName: string;
-    emergencyContactPhone: string;
-    medicalNotes: string;
-  }>>([{ name: "", phone: "", nik: "", emergencyContactName: "", emergencyContactPhone: "", medicalNotes: "" }]);
-  const [termsAgreed, setTermsAgreed] = useState(false);
-  const [slotLockExpiresAt, setSlotLockExpiresAt] = useState<Date | null>(null);
-  const [lockTimer, setLockTimer] = useState<number | null>(null);
+  const [paymentSummary, setPaymentSummary] = useState<{ scheme: "dp" | "lunas"; amount: number } | null>(null);
+
+  useEffect(() => {
+    const needed = Math.max(0, participants - 1);
+    setExtraParticipants((prev) =>
+      Array.from({ length: needed }, (_, idx) => ({
+        name: prev[idx]?.name ?? "",
+        nik: prev[idx]?.nik ?? "",
+        gender: prev[idx]?.gender ?? "L",
+        phone: prev[idx]?.phone ?? "",
+      }))
+    );
+  }, [participants]);
+
+  useEffect(() => {
+    if (!supabase) return;
+    supabase.auth.getUser().then(({ data }: any) => {
+      const u = data?.user;
+      if (u) {
+        if (u.email) setCoordinatorEmail((prev) => prev || u.email);
+        if (u.user_metadata?.full_name) {
+          setFullName((prev) => prev || u.user_metadata.full_name);
+        }
+      }
+    });
+  }, []);
 
   useEffect(() => {
     if (!slug) {
@@ -427,9 +463,17 @@ export default function OpenTripDetailPage() {
         }
 
         if (!cancelled) {
-          setTrip(mapTripRow(row));
+          const selectedTrip = mapTripRow(row);
+          setTrip(selectedTrip);
           setSelectedImageIdx(0);
-          setParticipants(1);
+          setParticipants(Math.min(selectedTrip.minParticipants, selectedTrip.quotaRemaining));
+          setSelectedMeetingPointId(null);
+          setSelectedAddonIds([]);
+          setSelectedCouponCode("");
+          setTermsAgreed(false);
+          setCreatedBooking(null);
+          setPaymentSummary(null);
+          setSubmitError(null);
           setActiveTab("itinerary");
           setBookingOpen(false);
           setBookingSubmitted(false);
@@ -466,7 +510,7 @@ export default function OpenTripDetailPage() {
       setCouponsError(null);
 
       try {
-        const { data, error } = await (supabase as any)
+        const { data, error } = await supabase
           .from("discounts")
           .select("*")
           .eq("is_active", true)
@@ -475,27 +519,8 @@ export default function OpenTripDetailPage() {
         if (error) throw error;
 
         const now = Date.now();
-        const applicableCoupons = (Array.isArray(data) ? data : [])
-          .filter((row: any) => {
-            const voucherType = row.voucher_type ?? "all";
-            if (voucherType !== "all" && voucherType !== "opentrip") {
-              return false;
-            }
-            if (
-              row.usage_limit !== null &&
-              row.usage_limit !== undefined &&
-              Number(row.usage_count ?? 0) >= Number(row.usage_limit)
-            ) {
-              return false;
-            }
-            if (row.start_date && new Date(row.start_date).getTime() > now) {
-              return false;
-            }
-            if (row.end_date && new Date(row.end_date).getTime() < now) {
-              return false;
-            }
-            return true;
-          })
+        const applicableCoupons = (data ?? [])
+          .filter((row) => isOpenTripDiscount(row, now))
           .map(mapCouponRow);
 
         if (!cancelled) setCoupons(applicableCoupons);
@@ -536,7 +561,7 @@ export default function OpenTripDetailPage() {
           </p>
           <Link
             href="/opentrip"
-            className="inline-flex items-center gap-2 text-xs  font-bold font-sanstracking-wider text-forest hover:text-forest-dark"
+            className="inline-flex items-center gap-2 text-xs font-bold font-sans tracking-wider text-forest hover:text-forest-dark"
           >
             <ArrowLeft className="w-4 h-4" />
             Kembali ke Open Trip
@@ -546,30 +571,32 @@ export default function OpenTripDetailPage() {
     );
   }
 
-  const maxSelectable = Math.max(1, trip.quotaRemaining);
-  const subtotal = participants * trip.pricePerPerson;
+  const canBook = trip.quotaRemaining >= trip.minParticipants;
+
+  const selectedMeetingPoint =
+    trip.meetingPoints?.find((mp) => mp.id === selectedMeetingPointId) ?? null;
+  const meetingPointAdjustment = Number(selectedMeetingPoint?.price_adjustment ?? 0);
+
+  const addonsTotal = (trip.rentalAddons ?? [])
+    .filter((addon) => selectedAddonIds.includes(addon.id))
+    .reduce((sum, addon) => sum + addon.price_per_unit * addon.quantity, 0);
+
+  const baseTripSubtotal = (trip.pricePerPerson + meetingPointAdjustment) * participants;
+  const subtotal = baseTripSubtotal + addonsTotal;
+
   const selectedCoupon =
     coupons.find((coupon) => coupon.code === selectedCouponCode) ?? null;
   const couponEligible =
     !!selectedCoupon && subtotal >= selectedCoupon.minPurchase;
 
-  let couponDiscount = 0;
-  if (selectedCoupon && couponEligible) {
-    couponDiscount =
-      selectedCoupon.discountType === "percentage"
-        ? Math.round((subtotal * selectedCoupon.discountValue) / 100)
-        : selectedCoupon.discountValue;
-
-    if (selectedCoupon.maxDiscount !== null) {
-      couponDiscount = Math.min(couponDiscount, selectedCoupon.maxDiscount);
-    }
-
-    couponDiscount = Math.max(0, Math.min(couponDiscount, subtotal));
-  }
+  const couponDiscount = selectedCoupon && couponEligible
+    ? calculateOpenTripDiscount(subtotal, selectedCoupon.discountType, selectedCoupon.discountValue, selectedCoupon.maxDiscount)
+    : 0;
 
   const totalFullPrice = Math.max(0, subtotal - couponDiscount);
   const totalPayNow =
     paymentScheme === "dp" ? Math.round(totalFullPrice * 0.5) : totalFullPrice;
+
   const activePhoto =
     trip.gallery[selectedImageIdx] ??
     trip.gallery[0] ?? {
@@ -584,24 +611,81 @@ export default function OpenTripDetailPage() {
       window.location.assign("/account/opentrips");
       return;
     }
-    if (!termsAgreed) {
-      setSubmitError("Anda harus menyetujui Syarat & Ketentuan sebelum melanjutkan.");
+    if (!canBook || participants < trip.minParticipants || participants > trip.quotaRemaining) {
+      setSubmitError("Jumlah peserta tidak sesuai dengan kuota yang tersedia.");
       return;
     }
+
+    if (!fullName.trim()) {
+      setSubmitError("Nama lengkap koordinator wajib diisi sesuai KTP.");
+      return;
+    }
+    if (!/^[0-9]{16}$/.test(coordinatorNik.trim())) {
+      setSubmitError("NIK koordinator wajib 16 digit angka untuk SIMAKSI & asuransi.");
+      return;
+    }
+    if (!coordinatorEmail.trim() || !coordinatorEmail.includes("@")) {
+      setSubmitError("Alamat email aktif wajib diisi untuk pengiriman e-ticket.");
+      return;
+    }
+    if (whatsapp.replace(/\D/g, "").length < 10) {
+      setSubmitError("Nomor WhatsApp koordinator minimal 10 digit.");
+      return;
+    }
+    if (!emergencyContact.trim()) {
+      setSubmitError("Kontak darurat keluarga wajib diisi.");
+      return;
+    }
+
+    for (let i = 0; i < extraParticipants.length; i++) {
+      const m = extraParticipants[i];
+      if (!m.name.trim()) {
+        setSubmitError(`Nama lengkap Peserta #${i + 2} wajib diisi sesuai KTP.`);
+        return;
+      }
+      if (!/^[0-9]{16}$/.test(m.nik.trim())) {
+        setSubmitError(`NIK Peserta #${i + 2} wajib 16 digit angka.`);
+        return;
+      }
+    }
+
+    if (!termsAgreed) {
+      setSubmitError("Anda wajib menyetujui Syarat & Ketentuan serta Waiver aktivitas.");
+      return;
+    }
+
     setIsSubmitting(true);
     setSubmitError(null);
 
     try {
-      // Build participant details array
-      const participantDetailsArray = participantDetails.map(p => ({
-        name: p.name,
-        email: "",
-        phone: p.phone,
-        id_type: "ktp",
-        id_number: p.nik,
-      }));
+      const participantDetailsArray = [
+        {
+          name: fullName.trim(),
+          email: coordinatorEmail.trim(),
+          phone: whatsapp.trim(),
+          gender: coordinatorGender,
+          id_type: "ktp",
+          id_number: coordinatorNik.trim(),
+          is_coordinator: true,
+        },
+        ...extraParticipants.map((p) => ({
+          name: p.name.trim(),
+          email: "",
+          phone: p.phone.trim(),
+          gender: p.gender,
+          id_type: "ktp",
+          id_number: p.nik.trim(),
+          is_coordinator: false,
+        })),
+      ];
 
-      // 1. Buat booking
+      const combinedNotes = [
+        `Kontak Darurat: ${emergencyContact.trim()}`,
+        notesInput.trim() ? `Catatan Medis/Alat: ${notesInput.trim()}` : "",
+      ]
+        .filter(Boolean)
+        .join(" | ");
+
       const bookingRes = await fetch("/api/ot-bookings", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -611,40 +695,37 @@ export default function OpenTripDetailPage() {
           adult_count: participants,
           child_count: 0,
           infant_count: 0,
-          special_requests: notesInput || null,
+          special_requests: combinedNotes || null,
           participant_details: participantDetailsArray,
-          contact_person_name: fullName,
-          contact_person_phone: whatsapp,
+          contact_person_name: fullName.trim(),
+          contact_person_email: coordinatorEmail.trim(),
+          contact_person_phone: whatsapp.trim(),
           meeting_point_id: selectedMeetingPointId || null,
           rental_addon_ids: selectedAddonIds,
+          coupon_code: couponEligible && selectedCoupon ? selectedCoupon.code : null,
         }),
       });
 
       const bookingJson = await bookingRes.json().catch(() => ({}));
       if (!bookingRes.ok || !bookingJson.success) {
         throw new Error(
-          bookingJson.error || "Gagal membuat booking. Silakan coba lagi."
+          bookingJson.error || "Gagal membuat booking. Pastikan Anda sudah login."
         );
       }
 
       const bookingId = bookingJson.data?.id as string;
       const bookingCode = (bookingJson.data?.booking_code as string) ?? "";
-
       setCreatedBooking({ id: bookingId, code: bookingCode });
 
-      // Set slot lock expiry (30 minutes from now)
-      setSlotLockExpiresAt(new Date(Date.now() + 30 * 60 * 1000));
-
-      // 2. Proses pembayaran DP / Lunas
       const payRes = await fetch("/api/ot-payments", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           bookingId,
           method: paymentScheme === "dp" ? "dp" : "lunas",
-          fullName,
-          whatsapp,
-          emergencyContact,
+          fullName: fullName.trim(),
+          whatsapp: whatsapp.trim(),
+          emergencyContact: emergencyContact.trim(),
         }),
       });
 
@@ -655,7 +736,10 @@ export default function OpenTripDetailPage() {
         );
       }
 
-      setPaidStatus(paymentScheme === "dp" ? "dp" : "lunas");
+      setPaymentSummary({
+        scheme: paymentScheme === "dp" ? "dp" : "lunas",
+        amount: Number(payJson.data?.amount ?? totalPayNow),
+      });
 
       const snap = typeof window !== "undefined" ? (window as any).snap : null;
       if (snap && payJson.token && !payJson.mock) {
@@ -703,7 +787,7 @@ export default function OpenTripDetailPage() {
           >
             <Link
               href="/opentrip"
-              className="inline-flex items-center gap-1.5  font-bold font-sans text-primary-foreground hover:text-forest-tint transition-colors"
+              className="inline-flex items-center gap-1.5 font-bold font-sans text-primary-foreground hover:text-forest-tint transition-colors"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               Semua Jadwal Open Trip
@@ -713,36 +797,18 @@ export default function OpenTripDetailPage() {
               {trip.title}
             </span>
           </nav>
-
-          {/* <div className="flex flex-wrap items-center gap-2.5 text-[11px]  font-bold font-sanstracking-wider">
-            <span className="text-primary-foreground/85 tabular-nums">
-              Kode: <strong className="text-primary-foreground">{trip.code}</strong>
-            </span>
-            <span className="px-2.5 py-0.5 bg-gold text-secondary-foreground tabular-nums">
-              Sisa {trip.quotaRemaining} Slot
-            </span>
-          </div> */}
         </div>
       </div>
 
-      {/* ==========================================
-          2. HEADER JUDUL & METADATA RUTE (BACKGROUND PUTIH)
-         ========================================== */}
       <header className="border-b border-border bg-background">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10">
           <div className="flex flex-wrap items-center gap-2 mb-3.5">
-            <span className="px-2.5 py-1 bg-forest text-primary-foreground text-[11px]  font-bold font-sans tracking-[0.16em]">
+            <span className="px-2.5 py-1 bg-forest text-primary-foreground text-[11px] font-bold font-sans tracking-[0.16em]">
               {trip.region}
             </span>
-            {/* <span className="px-2.5 py-1 bg-forest-soft border border-forest/30 text-[11px]  font-bold font-sans tracking-[0.16em] text-forest-dark">
-              Level: {trip.difficulty}
-            </span>
-            <span className="px-2.5 py-1 bg-accent border border-gold/40 text-[11px]  font-bold font-sans tracking-[0.16em] text-accent-foreground">
-              {trip.ratioGuide}
-            </span> */}
           </div>
 
-          <h1 className="text-3xl sm:text-4xl lg:text-5xl  font-bold font-sans text-foreground tracking-tight leading-[1.08] max-w-4xl">
+          <h1 className="text-3xl sm:text-4xl lg:text-5xl font-bold font-sans text-foreground tracking-tight leading-[1.08] max-w-4xl">
             {trip.title}
           </h1>
 
@@ -751,44 +817,43 @@ export default function OpenTripDetailPage() {
             <span>Jalur: {trip.route}</span>
           </p>
 
-          {/* Strip Parameter Lapangan 4 Kolom dengan Garis Tipis & Presisi */}
           <div className="grid grid-cols-2 lg:grid-cols-4 border border-border bg-card mt-7">
             <div className="p-4 border-b lg:border-b-0 border-r border-border bg-background">
-              <span className="text-[10px]  font-bold font-sans tracking-[0.18em] text-forest flex items-center gap-1.5 mb-1">
+              <span className="text-[10px] font-bold font-sans tracking-[0.18em] text-forest flex items-center gap-1.5 mb-1">
                 <Mountain className="w-3.5 h-3.5 text-forest" />
                 Elevasi Puncak
               </span>
-              <p className="text-sm sm:text-base  font-bold font-sans text-foreground tabular-nums">
+              <p className="text-sm sm:text-base font-bold font-sans text-foreground tabular-nums">
                 {trip.elevation}
               </p>
             </div>
 
             <div className="p-4 border-b lg:border-b-0 lg:border-r border-border bg-background">
-              <span className="text-[10px]  font-bold font-sans tracking-[0.18em] text-forest flex items-center gap-1.5 mb-1">
+              <span className="text-[10px] font-bold font-sans tracking-[0.18em] text-forest flex items-center gap-1.5 mb-1">
                 <Clock className="w-3.5 h-3.5 text-forest" />
                 Durasi Ekspedisi
               </span>
-              <p className="text-sm sm:text-base  font-bold font-sans text-foreground">
+              <p className="text-sm sm:text-base font-bold font-sans text-foreground">
                 {trip.duration}
               </p>
             </div>
 
             <div className="p-4 border-r border-border bg-background">
-              <span className="text-[10px]  font-bold font-sans tracking-[0.18em] text-forest flex items-center gap-1.5 mb-1">
+              <span className="text-[10px] font-bold font-sans tracking-[0.18em] text-forest flex items-center gap-1.5 mb-1">
                 <Calendar className="w-3.5 h-3.5 text-forest" />
                 Tanggal Kloter
               </span>
-              <p className="text-sm sm:text-base  font-bold font-sans text-foreground tabular-nums">
+              <p className="text-sm sm:text-base font-bold font-sans text-foreground tabular-nums">
                 {trip.departureDate}
               </p>
             </div>
 
             <div className="p-4 bg-accent/60">
-              <span className="text-[10px]  font-bold font-sans tracking-[0.18em] text-accent-foreground flex items-center gap-1.5 mb-1">
+              <span className="text-[10px] font-bold font-sans tracking-[0.18em] text-accent-foreground flex items-center gap-1.5 mb-1">
                 <MapPin className="w-3.5 h-3.5 text-gold" />
                 Titik Kumpul
               </span>
-              <p className="text-xs sm:text-sm  font-bold font-sans text-foreground line-clamp-1">
+              <p className="text-xs sm:text-sm font-bold font-sans text-foreground line-clamp-1">
                 {trip.meetingPoint}
               </p>
             </div>
@@ -796,14 +861,9 @@ export default function OpenTripDetailPage() {
         </div>
       </header>
 
-      {/* ==========================================
-          3. KONTEN UTAMA 2 KOLOM (GALERI + DETAIL | PANEL RESERVASI)
-         ========================================== */}
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-12 bg-background">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-start">
-          {/* KOLOM KIRI: Galeri, Ringkasan, Tab Itinerary/Fasilitas/Gear */}
           <div className="lg:col-span-8 space-y-10">
-            {/* Galeri Visual Rute */}
             <section aria-label="Galeri dokumentasi rute" className="space-y-2.5">
               <div className="relative aspect-[16/9] bg-muted border border-border overflow-hidden">
                 <img
@@ -817,13 +877,12 @@ export default function OpenTripDetailPage() {
                   <p className="text-xs leading-snug line-clamp-1">
                     {activePhoto.caption}
                   </p>
-                  <span className="px-2 py-0.5 bg-gold text-secondary-foreground text-[11px]  font-bold font-sans tabular-nums shrink-0">
+                  <span className="px-2 py-0.5 bg-gold text-secondary-foreground text-[11px] font-bold font-sans tabular-nums shrink-0">
                     {selectedImageIdx + 1} / {trip.gallery.length}
                   </span>
                 </div>
               </div>
 
-              {/* Thumbnail Switcher */}
               <div className="grid grid-cols-4 gap-2.5">
                 {trip.gallery.map((item, idx) => {
                   const isSelected = idx === selectedImageIdx;
@@ -851,11 +910,10 @@ export default function OpenTripDetailPage() {
               </div>
             </section>
 
-            {/* Ringkasan Ekspedisi & Highlight */}
             <section className="border border-border border-l-2 border-l-forest bg-background p-6 sm:p-7 space-y-6">
               <div>
-                <span className="inline-block px-2 py-0.5 bg-forest-soft text-[10px]  font-bold font-sans tracking-[0.2em] text-forest mb-2">
-                  Ringkasan Rute &amp; Standar Lapangan
+                <span className="inline-block px-2 py-0.5 bg-forest-soft text-[10px] font-bold font-sans tracking-[0.2em] text-forest mb-2">
+                  Ringkasan Rute & Standar Lapangan
                 </span>
                 <p className="text-sm sm:text-[15px] text-foreground/90 leading-relaxed">
                   {trip.summary}
@@ -863,7 +921,7 @@ export default function OpenTripDetailPage() {
               </div>
 
               <div className="pt-5 border-t border-border">
-                <h2 className="text-sm  font-bold font-sans tracking-[0.12em] text-foreground mb-3.5">
+                <h2 className="text-sm font-bold font-sans tracking-[0.12em] text-foreground mb-3.5">
                   Poin Utama Keberangkatan Ini
                 </h2>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -884,7 +942,6 @@ export default function OpenTripDetailPage() {
               </div>
             </section>
 
-            {/* Navigasi Tab Detail (Itinerary / Fasilitas / Perlengkapan Wajib) */}
             <section className="border border-border bg-background">
               <div
                 role="tablist"
@@ -896,7 +953,7 @@ export default function OpenTripDetailPage() {
                   role="tab"
                   aria-selected={activeTab === "itinerary"}
                   onClick={() => setActiveTab("itinerary")}
-                  className={`py-3.5 px-3 text-xs  font-bold font-sans tracking-[0.14em] border-r border-border transition-colors cursor-pointer ${
+                  className={`py-3.5 px-3 text-xs font-bold font-sans tracking-[0.14em] border-r border-border transition-colors cursor-pointer ${
                     activeTab === "itinerary"
                       ? "bg-forest text-primary-foreground"
                       : "text-foreground/75 hover:text-foreground hover:bg-forest-soft"
@@ -909,31 +966,30 @@ export default function OpenTripDetailPage() {
                   role="tab"
                   aria-selected={activeTab === "facilities"}
                   onClick={() => setActiveTab("facilities")}
-                  className={`py-3.5 px-3 text-xs  font-bold font-sans tracking-[0.14em] border-r border-border transition-colors cursor-pointer ${
+                  className={`py-3.5 px-3 text-xs font-bold font-sans tracking-[0.14em] border-r border-border transition-colors cursor-pointer ${
                     activeTab === "facilities"
                       ? "bg-forest text-primary-foreground"
                       : "text-foreground/75 hover:text-foreground hover:bg-forest-soft"
                   }`}
                 >
-                  Termasuk &amp; Tidak
+                  Termasuk & Tidak
                 </button>
                 <button
                   type="button"
                   role="tab"
                   aria-selected={activeTab === "gear"}
                   onClick={() => setActiveTab("gear")}
-                  className={`py-3.5 px-3 text-xs  font-bold font-sans tracking-[0.14em] transition-colors cursor-pointer ${
+                  className={`py-3.5 px-3 text-xs font-bold font-sans tracking-[0.14em] transition-colors cursor-pointer ${
                     activeTab === "gear"
                       ? "bg-forest text-primary-foreground"
                       : "text-foreground/75 hover:text-foreground hover:bg-forest-soft"
                   }`}
                 >
-                  Gear Wajib &amp; Aturan
+                  Gear Wajib & Aturan
                 </button>
               </div>
 
               <div className="p-6 sm:p-7 bg-background">
-                {/* TAB 1: ITINERARY */}
                 {activeTab === "itinerary" && (
                   <div className="space-y-6">
                     {trip.itinerary.map((dayItem, dIdx) => (
@@ -943,10 +999,10 @@ export default function OpenTripDetailPage() {
                       >
                         <div className="px-4 py-3 bg-forest text-primary-foreground flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
                           <div className="flex items-center gap-2.5">
-                            <span className="px-2 py-0.5 bg-gold text-secondary-foreground text-[10px]  font-bold font-sans tracking-wider">
+                            <span className="px-2 py-0.5 bg-gold text-secondary-foreground text-[10px] font-bold font-sans tracking-wider">
                               {dayItem.day}
                             </span>
-                            <h3 className="text-sm sm:text-base  font-bold font-sans text-primary-foreground">
+                            <h3 className="text-sm sm:text-base font-bold font-sans text-primary-foreground">
                               {dayItem.title}
                             </h3>
                           </div>
@@ -962,7 +1018,7 @@ export default function OpenTripDetailPage() {
                               className="p-4 flex flex-col sm:flex-row sm:items-baseline gap-1.5 sm:gap-5 hover:bg-forest-soft/50 transition-colors"
                             >
                               {step.time && (
-                                <span className="inline-block px-2 py-0.5 bg-accent text-accent-foreground text-xs  font-bold font-sans tabular-nums shrink-0 w-fit sm:w-24 text-center">
+                                <span className="inline-block px-2 py-0.5 bg-accent text-accent-foreground text-xs font-bold font-sans tabular-nums shrink-0 w-fit sm:w-24 text-center">
                                   {step.time}
                                 </span>
                               )}
@@ -977,11 +1033,10 @@ export default function OpenTripDetailPage() {
                   </div>
                 )}
 
-                {/* TAB 2: TERMASUK & TIDAK TERMASUK */}
                 {activeTab === "facilities" && (
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                     <div className="border border-forest/40 bg-forest-soft/60 p-5">
-                      <h3 className="text-xs font-sans font-bold font-sans tracking-[0.14em] text-forest-dark mb-4 pb-2.5 border-b border-forest/20">
+                      <h3 className="text-xs font-sans font-bold tracking-[0.14em] text-forest-dark mb-4 pb-2.5 border-b border-forest/20">
                         Sudah Termasuk Dalam Paket
                       </h3>
                       <ul className="space-y-3">
@@ -998,7 +1053,7 @@ export default function OpenTripDetailPage() {
                     </div>
 
                     <div className="border border-gold/40 bg-accent/40 p-5">
-                      <h3 className="text-xs  font-bold font-sans tracking-[0.14em] text-accent-foreground mb-4 pb-2.5 border-b border-gold/30">
+                      <h3 className="text-xs font-bold font-sans tracking-[0.14em] text-accent-foreground mb-4 pb-2.5 border-b border-gold/30">
                         Tidak Termasuk (Biaya Pribadi)
                       </h3>
                       <ul className="space-y-3">
@@ -1016,7 +1071,6 @@ export default function OpenTripDetailPage() {
                   </div>
                 )}
 
-                {/* TAB 3: GEAR WAJIB & KETENTUAN */}
                 {activeTab === "gear" && (
                   <div className="space-y-6">
                     <div>
@@ -1029,7 +1083,7 @@ export default function OpenTripDetailPage() {
                             key={idx}
                             className="p-3.5 border border-border bg-background flex items-start gap-2.5 text-xs sm:text-sm text-foreground"
                           >
-                            <span className="px-1.5 py-0.5 bg-forest text-primary-foreground text-[10px]  font-bold font-sans tabular-nums shrink-0 mt-0.5">
+                            <span className="px-1.5 py-0.5 bg-forest text-primary-foreground text-[10px] font-bold font-sans tabular-nums shrink-0 mt-0.5">
                               0{idx + 1}
                             </span>
                             <span>{gear}</span>
@@ -1039,7 +1093,7 @@ export default function OpenTripDetailPage() {
                     </div>
 
                     <div className="p-4 bg-accent border-l-2 border-l-gold border border-gold/30 space-y-2">
-                      <h4 className="text-xs  font-bold font-sans tracking-[0.14em] text-accent-foreground flex items-center gap-1.5">
+                      <h4 className="text-xs font-bold font-sans tracking-[0.14em] text-accent-foreground flex items-center gap-1.5">
                         <FileText className="w-3.5 h-3.5 text-gold" />
                         Ketentuan Operasional Kloter
                       </h4>
@@ -1049,7 +1103,7 @@ export default function OpenTripDetailPage() {
                             key={idx}
                             className="text-xs text-accent-foreground leading-relaxed flex items-start gap-2"
                           >
-                            <span className= "font-bold font-sans text-gold">•</span>
+                            <span className="font-bold font-sans text-gold">•</span>
                             <span>{note}</span>
                           </li>
                         ))}
@@ -1061,22 +1115,20 @@ export default function OpenTripDetailPage() {
             </section>
           </div>
 
-          {/* KOLOM KANAN: PANEL RESERVASI STICKY (HEADER SOLID FOREST + CTA GOLD) */}
           <aside className="lg:col-span-4 lg:sticky lg:top-24">
             <div className="border border-border bg-background">
-              {/* Header Harga Solid Forest */}
               <div className="p-5 sm:p-6 bg-forest text-primary-foreground border-b border-forest-dark">
                 <div className="flex items-center justify-between gap-2 mb-1.5">
-                  <span className="text-[10px]  font-bold font-sans tracking-[0.2em] text-forest-tint">
+                  <span className="text-[10px] font-bold font-sans tracking-[0.2em] text-forest-tint">
                     Biaya Per Peserta
                   </span>
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-forest-dark text-[11px]  font-bold font-sans text-primary-foreground tabular-nums">
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-forest-dark text-[11px] font-bold font-sans text-primary-foreground tabular-nums">
                     <Users className="w-3.5 h-3.5 text-forest-tint" />
                     {trip.quotaRemaining}/{trip.quotaTotal} tersedia
                   </span>
                 </div>
                 <div className="flex items-baseline gap-1.5">
-                  <span className="text-2xl sm:text-3xl  font-bold font-sans text-primary-foreground tabular-nums">
+                  <span className="text-2xl sm:text-3xl font-bold font-sans text-primary-foreground tabular-nums">
                     Rp{trip.pricePerPerson.toLocaleString("id-ID")}
                   </span>
                   <span className="text-xs text-primary-foreground/80">/orang</span>
@@ -1084,50 +1136,48 @@ export default function OpenTripDetailPage() {
               </div>
 
               <div className="p-5 sm:p-6 space-y-5 bg-background">
-                {/* Ringkasan Jadwal Berangkat & Pulang */}
                 <div className="grid grid-cols-2 border border-border text-xs">
                   <div className="p-3 border-r border-border bg-forest-soft/50">
-                    <span className="block text-[10px]  font-bold font-sans tracking-wider text-forest mb-0.5">
+                    <span className="block text-[10px] font-bold font-sans tracking-wider text-forest mb-0.5">
                       Berangkat
                     </span>
-                    <span className= "font-bold font-sans text-foreground tabular-nums">
+                    <span className="font-bold font-sans text-foreground tabular-nums">
                       {trip.departureDate}
                     </span>
                   </div>
                   <div className="p-3 bg-forest-soft/50">
-                    <span className="block text-[10px]  font-bold font-sanstracking-wider text-forest mb-0.5">
+                    <span className="block text-[10px] font-bold font-sans tracking-wider text-forest mb-0.5">
                       Kembali
                     </span>
-                    <span className= "font-bold font-sans text-foreground tabular-nums">
+                    <span className="font-bold font-sans text-foreground tabular-nums">
                       {trip.returnDate}
                     </span>
                   </div>
                 </div>
 
-                {/* Jumlah Peserta */}
                 <div>
-                  <label className="block text-xs  font-bold font-sanstracking-[0.14em] text-foreground mb-2">
+                  <label className="block text-xs font-bold font-sans tracking-[0.14em] text-foreground mb-2">
                     Jumlah Peserta
                   </label>
                   <div className="flex items-center justify-between border border-border bg-background h-11 px-3">
                     <button
                       type="button"
-                      onClick={() => setParticipants((p) => Math.max(1, p - 1))}
-                      disabled={participants <= 1}
+                      onClick={() => setParticipants((p) => Math.max(trip.minParticipants, p - 1))}
+                      disabled={!canBook || participants <= trip.minParticipants}
                       aria-label="Kurangi peserta"
                       className="w-8 h-8 flex items-center justify-center border border-border hover:bg-forest hover:text-primary-foreground hover:border-forest disabled:opacity-40 transition-colors cursor-pointer"
                     >
                       <Minus className="w-3.5 h-3.5" />
                     </button>
-                    <span className="text-sm  font-bold font-sans text-foreground tabular-nums">
+                    <span className="text-sm font-bold font-sans text-foreground tabular-nums">
                       {participants} Peserta
                     </span>
                     <button
                       type="button"
                       onClick={() =>
-                        setParticipants((p) => Math.min(maxSelectable, p + 1))
+                        setParticipants((p) => Math.min(trip.quotaRemaining, p + 1))
                       }
-                      disabled={participants >= maxSelectable}
+                      disabled={!canBook || participants >= trip.quotaRemaining}
                       aria-label="Tambah peserta"
                       className="w-8 h-8 flex items-center justify-center border border-border hover:bg-forest hover:text-primary-foreground hover:border-forest disabled:opacity-40 transition-colors cursor-pointer"
                     >
@@ -1136,9 +1186,8 @@ export default function OpenTripDetailPage() {
                   </div>
                 </div>
 
-                {/* Skema Pembayaran (DP vs Lunas) */}
                 <div>
-                  <label className="block text-xs  font-bold font-sanstracking-[0.14em] text-foreground mb-2">
+                  <label className="block text-xs font-bold font-sans tracking-[0.14em] text-foreground mb-2">
                     Skema Pembayaran
                   </label>
                   <div className="grid grid-cols-2 gap-2">
@@ -1178,7 +1227,6 @@ export default function OpenTripDetailPage() {
                   </div>
                 </div>
 
-                {/* Kupon */}
                 <div>
                   <div className="mb-2 flex items-center justify-between gap-2">
                     <span className="block text-xs font-bold font-sans tracking-[0.14em] text-foreground">
@@ -1303,7 +1351,6 @@ export default function OpenTripDetailPage() {
                   )}
                 </div>
 
-                {/* Rincian Total */}
                 <div className="pt-4 border-t border-border space-y-2 text-xs">
                   <div className="flex justify-between text-muted-foreground">
                     <span>Subtotal ({participants} peserta)</span>
@@ -1337,16 +1384,16 @@ export default function OpenTripDetailPage() {
                   </div>
                 </div>
 
-                {/* Tombol Utama (Aksen CTA Gold) */}
                 <button
                   type="button"
                   onClick={() => {
-                    setBookingSubmitted(false);
+                    setBookingSubmitted(Boolean(createdBooking));
                     setBookingOpen(true);
                   }}
-                  className="w-full h-12 bg-gold hover:bg-gold-light text-secondary-foreground  font-bold font-sans text-xstracking-[0.16em] flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                  disabled={!canBook && !createdBooking}
+                  className="w-full h-12 bg-gold hover:bg-gold-light text-secondary-foreground font-bold font-sans text-xs tracking-[0.16em] flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  <span>Amankan Slot Kloter</span>
+                  <span>{createdBooking ? "Lihat Reservasi" : canBook ? "Amankan Slot Kloter" : "Kuota Tidak Mencukupi"}</span>
                   <ArrowUpRight className="w-4 h-4" />
                 </button>
 
@@ -1363,24 +1410,21 @@ export default function OpenTripDetailPage() {
         </div>
       </main>
 
-      {/* ==========================================
-          4. MODAL FORM RESERVASI SLOT
-         ========================================== */}
       {bookingOpen && (
         <div
-          className="fixed inset-0 z-50 bg-foreground/75 flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-foreground/75 flex items-center justify-center p-3 sm:p-5 overflow-y-auto"
           onClick={() => setBookingOpen(false)}
         >
           <div
-            className="bg-card border border-border max-w-lg w-full overflow-hidden"
+            className="bg-card border border-border max-w-2xl w-full max-h-[92vh] flex flex-col overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="px-5 py-4 bg-forest-soft border-b border-border flex items-center justify-between">
+            <div className="px-5 py-4 bg-forest-soft border-b border-border flex items-center justify-between shrink-0">
               <div>
-                <span className="text-[10px] font-bold font-sans tracking-[0.2em] text-forest block">
+                <span className="text-[10px] font-bold font-sans tracking-[0.2em] text-forest uppercase block">
                   Formulir Registrasi Kloter • {trip.code}
                 </span>
-                <h2 className="text-base  font-bold font-sans text-foreground">
+                <h2 className="text-base sm:text-lg font-bold font-sans text-foreground">
                   {trip.title}
                 </h2>
               </div>
@@ -1395,254 +1439,389 @@ export default function OpenTripDetailPage() {
             </div>
 
             {bookingSubmitted ? (
-              <div className="p-6 space-y-5">
-                <div className="p-4 bg-forest-soft border border-forest-tint space-y-1.5">
-                  <span className="text-[11px]  font-bold font-sanstracking-wider text-forest">
+              <div className="p-6 space-y-5 overflow-y-auto">
+                <div className="p-4 bg-forest-soft border border-forest-tint space-y-2">
+                  <span className="text-[11px] font-bold font-sans tracking-wider text-forest uppercase">
                     Data Reservasi Tercatat
                   </span>
-                  <p className="text-sm  font-bold font-sans text-foreground">
+                  <p className="text-base font-bold font-sans text-foreground">
                     {fullName} ({participants} Peserta)
                   </p>
                   <p className="text-xs text-muted-foreground">
-                    Booking:{" "}
+                    Kode Booking:{" "}
                     <span className="font-bold font-sans text-foreground tabular-nums">
                       {createdBooking?.code ?? "-"}
                     </span>
                   </p>
-                  <p className="text-xs text-muted-foreground">
-                    Skema pembayaran:{" "}
-                    <span
-                      className={`font-bold font-sans tabular-nums ${
-                        paidStatus === "lunas"
-                          ? "text-emerald-700"
-                          : "text-amber-700"
-                      }`}
-                    >
-                      {paidStatus === "lunas" ? "Lunas" : "DP"}
-                    </span>
-                  </p>
-                  <p className="text-xs text-muted-foreground leading-relaxed">
-                    Lanjutkan pembayaran dari riwayat Open Trip.
+                  {paymentSummary && (
+                    <p className="text-xs text-muted-foreground">
+                      Tagihan {paymentSummary.scheme === "lunas" ? "pelunasan" : "DP (50%)"}:{" "}
+                      <span className="font-bold font-sans text-forest">{formatRupiah(paymentSummary.amount)}</span>
+                    </p>
+                  )}
+                  <p className="text-xs text-muted-foreground leading-relaxed pt-1">
+                    Lihat status dan lanjutkan pembayaran dari riwayat Open Trip.
                   </p>
                 </div>
 
                 <button
                   type="button"
                   onClick={() => window.location.assign("/account/opentrips")}
-                  className="w-full h-11 bg-forest hover:bg-forest-dark text-primary-foreground text-xs  font-bold font-sanstracking-wider cursor-pointer"
+                  className="w-full h-11 bg-forest hover:bg-forest-dark text-primary-foreground text-xs font-bold font-sans tracking-wider uppercase cursor-pointer"
                 >
                   Lihat Riwayat Open Trip
                 </button>
               </div>
             ) : (
-              <form onSubmit={handleBookingSubmit} className="p-6 space-y-4">
-                <div>
-                  <label className="block text-xs  font-bold font-sanstracking-wider text-foreground mb-1.5">
-                    Nama Lengkap Koordinator Peserta *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={fullName}
-                    onChange={(e) => setFullName(e.target.value)}
-                    placeholder="Sesuai KTP / Identitas"
-                    className="w-full h-10 px-3 border border-input bg-background text-sm text-foreground focus:outline-none focus:border-forest"
-                  />
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                  <div>
-                    <label className="block text-xs  font-bold font-sanstracking-wider text-foreground mb-1.5">
-                      Nomor WhatsApp Aktif *
-                    </label>
-                    <input
-                      type="tel"
-                      required
-                      value={whatsapp}
-                      onChange={(e) => setWhatsapp(e.target.value)}
-                      placeholder="0812xxxxxxxx"
-                      className="w-full h-10 px-3 border border-input bg-background text-sm text-foreground tabular-nums focus:outline-none focus:border-forest"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs  font-bold font-sanstracking-wider text-foreground mb-1.5">
-                      Kontak Darurat Keluarga *
-                    </label>
-                    <input
-                      type="tel"
-                      required
-                      value={emergencyContact}
-                      onChange={(e) => setEmergencyContact(e.target.value)}
-                      placeholder="Nama & No. HP Kerabat"
-                      className="w-full h-10 px-3 border border-input bg-background text-sm text-foreground focus:outline-none focus:border-forest"
-                    />
-                  </div>
-                </div>
-
-<div>
-                    <label className="block text-xs  font-bold font-sanstracking-wider text-foreground mb-1.5">
-                      Titik Kumpul
-                    </label>
-                    <select
-                      value={selectedMeetingPointId ?? ""}
-                      onChange={(e) => setSelectedMeetingPointId(e.target.value || null)}
-                      className="w-full h-10 px-3 border border-input bg-background text-sm text-foreground focus:outline-none focus:border-forest"
-                    >
-                      <option value="">Pilih titik kumpul</option>
-                      {trip.meetingPoints?.map((mp) => (
-                        <option key={mp.id} value={mp.id}>
-                          {mp.name}
-                          {mp.price_adjustment > 0 ? ` (+${formatRupiah(mp.price_adjustment)})` : ""}
-                        </option>
-                      ))}
-                    </select>
-                    {selectedMeetingPointId && (
-                      <p className="text-xs text-muted-foreground mt-1">
-                        {trip.meetingPoints?.find((mp) => mp.id === selectedMeetingPointId)?.address}
-                      </p>
-                    )}
+              <form
+                onSubmit={handleBookingSubmit}
+                className="p-5 sm:p-6 space-y-5 overflow-y-auto flex-1"
+              >
+                <div className="space-y-3.5">
+                  <div className="flex items-center justify-between border-b border-border pb-1.5">
+                    <span className="text-xs font-bold font-sans uppercase tracking-wider text-forest">
+                      1. Data Koordinator (Peserta #1)
+                    </span>
+                    <span className="text-[11px] text-muted-foreground">
+                      Wajib sesuai KTP (SIMAKSI & Asuransi)
+                    </span>
                   </div>
 
-                  {participants > 1 && (
-                    <div className="space-y-4">
-                      <label className="block text-xs font-bold font-sanstracking-wider text-foreground mb-1.5">
-                        Data Peserta (Nama, NIK, Kontak)
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="sm:col-span-2">
+                      <label className="block text-xs font-bold font-sans text-foreground mb-1">
+                        Nama Lengkap Sesuai KTP *
                       </label>
-                      {participantDetails.map((p, idx) => (
-                        <div key={idx} className="p-3 border border-border space-y-2">
-                          <p className="text-xs font-semibold text-muted-foreground">Peserta #{idx + 1}</p>
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <input
+                        type="text"
+                        required
+                        value={fullName}
+                        onChange={(e) => setFullName(e.target.value)}
+                        placeholder="Sesuai e-KTP / Paspor"
+                        className="w-full h-10 px-3 border border-input bg-background text-sm text-foreground focus:outline-none focus:border-forest"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold font-sans text-foreground mb-1">
+                        Jenis Kelamin *
+                      </label>
+                      <div className="grid grid-cols-2 gap-1.5 h-10">
+                        {(
+                          [
+                            { val: "L", label: "Pria" },
+                            { val: "P", label: "Wanita" },
+                          ] as const
+                        ).map((g) => (
+                          <button
+                            key={g.val}
+                            type="button"
+                            onClick={() => setCoordinatorGender(g.val)}
+                            className={`border text-xs font-bold cursor-pointer transition-colors ${
+                              coordinatorGender === g.val
+                                ? "bg-forest text-primary-foreground border-forest"
+                                : "bg-background text-muted-foreground border-input hover:border-forest"
+                            }`}
+                          >
+                            {g.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <div className="flex justify-between mb-1">
+                        <label className="text-xs font-bold font-sans text-foreground">
+                          NIK (16 Digit) *
+                        </label>
+                        <span className="text-[10px] text-muted-foreground tabular-nums">
+                          {coordinatorNik.length}/16
+                        </span>
+                      </div>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={16}
+                        required
+                        value={coordinatorNik}
+                        onChange={(e) =>
+                          setCoordinatorNik(
+                            e.target.value.replace(/\D/g, "").slice(0, 16)
+                          )
+                        }
+                        placeholder="3204xxxxxxxxxxxx"
+                        className="w-full h-10 px-3 border border-input bg-background text-sm text-foreground tabular-nums focus:outline-none focus:border-forest"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold font-sans text-foreground mb-1">
+                        Nomor WhatsApp Aktif *
+                      </label>
+                      <input
+                        type="tel"
+                        required
+                        value={whatsapp}
+                        onChange={(e) =>
+                          setWhatsapp(e.target.value.replace(/[^0-9+]/g, ""))
+                        }
+                        placeholder="0812xxxxxxxx"
+                        className="w-full h-10 px-3 border border-input bg-background text-sm text-foreground tabular-nums focus:outline-none focus:border-forest"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold font-sans text-foreground mb-1">
+                        Email Aktif (E-Ticket) *
+                      </label>
+                      <input
+                        type="email"
+                        required
+                        value={coordinatorEmail}
+                        onChange={(e) => setCoordinatorEmail(e.target.value)}
+                        placeholder="nama@email.com"
+                        className="w-full h-10 px-3 border border-input bg-background text-sm text-foreground focus:outline-none focus:border-forest"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {extraParticipants.length > 0 && (
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between border-b border-border pb-1.5">
+                      <span className="text-xs font-bold font-sans uppercase tracking-wider text-forest">
+                        2. Manifest Anggota Rombongan ({extraParticipants.length}{" "}
+                        Orang)
+                      </span>
+                      <span className="text-[11px] text-muted-foreground">
+                        Wajib untuk asuransi & pembagian tenda
+                      </span>
+                    </div>
+
+                    <div className="space-y-3">
+                      {extraParticipants.map((p, idx) => (
+                        <div
+                          key={idx}
+                          className="p-3.5 border border-border bg-muted/25 space-y-2.5"
+                        >
+                          <p className="text-xs font-bold text-foreground">
+                            Peserta #{idx + 2}
+                          </p>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                             <input
                               type="text"
-                              placeholder="Nama Lengkap *"
+                              required
+                              placeholder="Nama Lengkap Sesuai KTP *"
                               value={p.name}
                               onChange={(e) => {
-                                const next = [...participantDetails];
+                                const next = [...extraParticipants];
                                 next[idx] = { ...next[idx], name: e.target.value };
-                                setParticipantDetails(next);
+                                setExtraParticipants(next);
                               }}
-                              className="w-full h-9 px-2 border border-input bg-background text-sm text-foreground focus:outline-none focus:border-forest"
+                              className="w-full h-9 px-3 border border-input bg-background text-sm text-foreground focus:outline-none focus:border-forest"
                             />
                             <input
                               type="text"
-                              placeholder="NIK (16 digit)"
+                              inputMode="numeric"
+                              maxLength={16}
+                              required
+                              placeholder="NIK 16 Digit *"
                               value={p.nik}
                               onChange={(e) => {
-                                const next = [...participantDetails];
-                                next[idx] = { ...next[idx], nik: e.target.value };
-                                setParticipantDetails(next);
+                                const next = [...extraParticipants];
+                                next[idx] = {
+                                  ...next[idx],
+                                  nik: e.target.value
+                                    .replace(/\D/g, "")
+                                    .slice(0, 16),
+                                };
+                                setExtraParticipants(next);
                               }}
-                              className="w-full h-9 px-2 border border-input bg-background text-sm text-foreground focus:outline-none focus:border-forest"
+                              className="w-full h-9 px-3 border border-input bg-background text-sm text-foreground tabular-nums focus:outline-none focus:border-forest"
                             />
+                            <select
+                              value={p.gender}
+                              onChange={(e) => {
+                                const next = [...extraParticipants];
+                                next[idx] = {
+                                  ...next[idx],
+                                  gender: e.target.value as "L" | "P",
+                                };
+                                setExtraParticipants(next);
+                              }}
+                              className="w-full h-9 px-3 border border-input bg-background text-sm text-foreground focus:outline-none focus:border-forest"
+                            >
+                              <option value="L">Jenis Kelamin: Pria</option>
+                              <option value="P">Jenis Kelamin: Wanita</option>
+                            </select>
                             <input
                               type="tel"
-                              placeholder="Nomor WhatsApp *"
+                              placeholder="Nomor WhatsApp (Opsional)"
                               value={p.phone}
                               onChange={(e) => {
-                                const next = [...participantDetails];
-                                next[idx] = { ...next[idx], phone: e.target.value };
-                                setParticipantDetails(next);
+                                const next = [...extraParticipants];
+                                next[idx] = {
+                                  ...next[idx],
+                                  phone: e.target.value.replace(/[^0-9+]/g, ""),
+                                };
+                                setExtraParticipants(next);
                               }}
-                              className="w-full h-9 px-2 border border-input bg-background text-sm text-foreground focus:outline-none focus:border-forest"
-                            />
-                            <input
-                              type="text"
-                              placeholder="Kontak Darurat (Nama & No. HP)"
-                              value={p.emergencyContactName}
-                              onChange={(e) => {
-                                const next = [...participantDetails];
-                                next[idx] = { ...next[idx], emergencyContactName: e.target.value };
-                                setParticipantDetails(next);
-                              }}
-                              className="w-full h-9 px-2 border border-input bg-background text-sm text-foreground focus:outline-none focus:border-forest"
-                            />
-                            <input
-                              type="tel"
-                              placeholder="No. HP Darurat"
-                              value={p.emergencyContactPhone}
-                              onChange={(e) => {
-                                const next = [...participantDetails];
-                                next[idx] = { ...next[idx], emergencyContactPhone: e.target.value };
-                                setParticipantDetails(next);
-                              }}
-                              className="w-full h-9 px-2 border border-input bg-background text-sm text-foreground focus:outline-none focus:border-forest"
-                            />
-                            <input
-                              type="text"
-                              placeholder="Catatan medis / alergi (opsional)"
-                              value={p.medicalNotes}
-                              onChange={(e) => {
-                                const next = [...participantDetails];
-                                next[idx] = { ...next[idx], medicalNotes: e.target.value };
-                                setParticipantDetails(next);
-                              }}
-                              className="w-full h-9 px-2 border border-input bg-background text-sm text-foreground focus:outline-none focus:border-forest"
+                              className="w-full h-9 px-3 border border-input bg-background text-sm text-foreground tabular-nums focus:outline-none focus:border-forest"
                             />
                           </div>
                         </div>
                       ))}
-                      {participants > participantDetails.length && (
-                        <button
-                          type="button"
-                          onClick={() => setParticipantDetails([...participantDetails, { name: "", phone: "", nik: "", emergencyContactName: "", emergencyContactPhone: "", medicalNotes: "" }])}
-                          className="text-xs text-forest hover:text-forest-tint font-medium"
-                        >
-                          + Tambah Peserta
-                        </button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="space-y-3">
+                  <div className="border-b border-border pb-1.5">
+                    <span className="text-xs font-bold font-sans uppercase tracking-wider text-forest">
+                      {extraParticipants.length > 0 ? "3." : "2."} Keselamatan
+                      & Logistik Lapangan
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold font-sans text-foreground mb-1">
+                        Kontak Darurat Keluarga *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={emergencyContact}
+                        onChange={(e) => setEmergencyContact(e.target.value)}
+                        placeholder="Nama & No. HP Kerabat (mis. Ibu - 0812xxx)"
+                        className="w-full h-10 px-3 border border-input bg-background text-sm text-foreground focus:outline-none focus:border-forest"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold font-sans text-foreground mb-1">
+                        Titik Kumpul Keberangkatan
+                      </label>
+                      <select
+                        value={selectedMeetingPointId ?? ""}
+                        onChange={(e) =>
+                          setSelectedMeetingPointId(e.target.value || null)
+                        }
+                        className="w-full h-10 px-3 border border-input bg-background text-sm text-foreground focus:outline-none focus:border-forest"
+                      >
+                        <option value="">
+                          {trip.meetingPoint || "Pilih titik kumpul"}
+                        </option>
+                        {trip.meetingPoints?.map((mp) => (
+                          <option key={mp.id} value={mp.id}>
+                            {mp.name}
+                            {mp.price_adjustment > 0
+                              ? ` (+${formatRupiah(mp.price_adjustment)}/org)`
+                              : ""}
+                          </option>
+                        ))}
+                      </select>
+                      {selectedMeetingPoint?.address && (
+                        <p className="text-[11px] text-muted-foreground mt-1">
+                          {selectedMeetingPoint.address}
+                        </p>
                       )}
                     </div>
-                  )}
+                  </div>
 
                   {trip.rentalAddons && trip.rentalAddons.length > 0 && (
                     <div>
-                      <label className="block text-xs font-bold font-sanstracking-wider text-foreground mb-1.5">
-                        Add-on Rental (Opsional)
+                      <label className="block text-xs font-bold font-sans text-foreground mb-1.5">
+                        Add-on Sewa Perlengkapan (Opsional)
                       </label>
-                      <div className="space-y-2">
-                        {trip.rentalAddons.map((addon) => (
-                          <label key={addon.id} className="flex items-center gap-2 text-sm cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={selectedAddonIds.includes(addon.id)}
-                              onChange={(e) => {
-                                if (e.target.checked) {
-                                  setSelectedAddonIds([...selectedAddonIds, addon.id]);
-                                } else {
-                                  setSelectedAddonIds(selectedAddonIds.filter((id) => id !== addon.id));
-                                }
-                              }}
-                              className="h-4 w-4"
-                            />
-                            <span>
-                              {addon.name} ({addon.quantity}x @ {formatRupiah(addon.price_per_unit)})
-                            </span>
-                          </label>
-                        ))}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {trip.rentalAddons.map((addon) => {
+                          const checked = selectedAddonIds.includes(addon.id);
+                          return (
+                            <label
+                              key={addon.id}
+                              className={`flex items-center justify-between gap-2 p-2.5 border text-xs cursor-pointer transition-colors ${
+                                checked
+                                  ? "border-forest bg-forest-soft"
+                                  : "border-border bg-background hover:border-forest/50"
+                              }`}
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={(e) => {
+                                    if (e.target.checked) {
+                                      setSelectedAddonIds([
+                                        ...selectedAddonIds,
+                                        addon.id,
+                                      ]);
+                                    } else {
+                                      setSelectedAddonIds(
+                                        selectedAddonIds.filter(
+                                          (id) => id !== addon.id
+                                        )
+                                      );
+                                    }
+                                  }}
+                                  className="h-4 w-4 accent-forest shrink-0"
+                                />
+                                <span className="font-semibold text-foreground truncate">
+                                  {addon.name} ({addon.quantity}x)
+                                </span>
+                              </div>
+                              <span className="font-bold text-forest tabular-nums shrink-0">
+                                +{formatRupiah(addon.price_per_unit * addon.quantity)}
+                              </span>
+                            </label>
+                          );
+                        })}
                       </div>
                     </div>
                   )}
 
                   <div>
-                    <label className="block text-xs  font-bold font-sanstracking-wider text-foreground mb-1.5">
-                      Catatan Medis / Kebutuhan Sewa Alat
+                    <label className="block text-xs font-bold font-sans text-foreground mb-1">
+                      Catatan Medis / Riwayat Alergi (Opsional)
                     </label>
-                  <textarea
-                    rows={2}
-                    value={notesInput}
-                    onChange={(e) => setNotesInput(e.target.value)}
-                    placeholder="Contoh: Riwayat alergi dingin, atau butuh sewa sepatu ukuran 42"
-                    className="w-full p-3 border border-input bg-background text-sm text-foreground focus:outline-none focus:border-forest"
-                  />
+                    <textarea
+                      rows={2}
+                      value={notesInput}
+                      onChange={(e) => setNotesInput(e.target.value)}
+                      placeholder="Contoh: Riwayat asma ringan, alergi dingin, atau kebutuhan khusus"
+                      className="w-full p-3 border border-input bg-background text-sm text-foreground focus:outline-none focus:border-forest"
+                    />
+                  </div>
                 </div>
 
-                <div className="p-3 bg-muted border border-border flex items-center justify-between text-xs">
-                  <span className="text-muted-foreground">
-                    Tagihan {paymentScheme === "dp" ? "DP" : "Lunas"} (
-                    {participants} Peserta)
-                  </span>
-                  <span className="text-base font-bold font-sans text-forest tabular-nums">
-                    {formatRupiah(totalPayNow)}
-                  </span>
+                <div className="p-3.5 bg-muted border border-border space-y-1.5 text-xs">
+                  {meetingPointAdjustment > 0 && (
+                    <div className="flex justify-between text-muted-foreground">
+                      <span>Penyesuaian Titik Kumpul ({participants} org)</span>
+                      <span className="tabular-nums font-medium text-foreground">
+                        +{formatRupiah(meetingPointAdjustment * participants)}
+                      </span>
+                    </div>
+                  )}
+                  {addonsTotal > 0 && (
+                    <div className="flex justify-between text-muted-foreground">
+                      <span>Add-on Sewa Perlengkapan</span>
+                      <span className="tabular-nums font-medium text-foreground">
+                        +{formatRupiah(addonsTotal)}
+                      </span>
+                    </div>
+                  )}
+                  <div className="flex items-center justify-between pt-1">
+                    <span className="font-semibold text-foreground">
+                      Tagihan {paymentScheme === "dp" ? "DP (50%)" : "Lunas"} (
+                      {participants} Peserta)
+                    </span>
+                    <span className="text-base font-bold font-sans text-forest tabular-nums">
+                      {formatRupiah(totalPayNow)}
+                    </span>
+                  </div>
                 </div>
 
                 {submitError && (
@@ -1651,17 +1830,23 @@ export default function OpenTripDetailPage() {
                   </div>
                 )}
 
-                <label className="flex items-start gap-2 text-xs cursor-pointer">
+                <label className="flex items-start gap-2.5 text-xs cursor-pointer select-none">
                   <input
                     type="checkbox"
                     checked={termsAgreed}
                     onChange={(e) => setTermsAgreed(e.target.checked)}
-                    className="h-4 w-4 mt-0.5"
+                    className="h-4 w-4 mt-0.5 accent-forest shrink-0"
                   />
-                  <span className="text-muted-foreground">
-                    Saya menyetujui <strong>Syarat & Ketentuan</strong> termasuk kebijakan
-                    refund/reschedule dan <strong>waiver aktivitas outdoor</strong> (risiko
-                    aktivitas ditanggung peserta sesuai ketentuan).
+                  <span className="text-muted-foreground leading-relaxed">
+                    Saya menyetujui{" "}
+                    <strong className="text-foreground">
+                      Syarat & Ketentuan
+                    </strong>{" "}
+                    termasuk kebijakan refund/reschedule dan{" "}
+                    <strong className="text-foreground">
+                      waiver aktivitas outdoor
+                    </strong>{" "}
+                    (risiko aktivitas ditanggung peserta sesuai ketentuan).
                   </span>
                 </label>
 
@@ -1670,14 +1855,14 @@ export default function OpenTripDetailPage() {
                     type="button"
                     onClick={() => setBookingOpen(false)}
                     disabled={isSubmitting}
-                    className="px-4 h-11 border border-border bg-background text-xs  font-bold font-sanstracking-wider text-foreground hover:bg-muted cursor-pointer disabled:opacity-50"
+                    className="px-4 h-11 border border-border bg-background text-xs font-bold font-sans tracking-wider uppercase text-foreground hover:bg-muted cursor-pointer disabled:opacity-50"
                   >
                     Batal
                   </button>
                   <button
                     type="submit"
                     disabled={isSubmitting}
-                    className={`flex-1 h-11 text-xs  font-bold font-sanstracking-wider cursor-pointer ${
+                    className={`flex-1 h-11 text-xs font-bold font-sans tracking-wider uppercase flex items-center justify-center gap-2 cursor-pointer ${
                       isSubmitting
                         ? "bg-muted text-muted-foreground"
                         : "bg-gold hover:bg-gold-light text-secondary-foreground"
@@ -1685,8 +1870,8 @@ export default function OpenTripDetailPage() {
                   >
                     {isSubmitting ? (
                       <>
-                        <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                        Memproses...
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>Memproses...</span>
                       </>
                     ) : (
                       "Konfirmasi Pendaftaran"

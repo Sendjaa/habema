@@ -6,6 +6,7 @@ import { LayoutWrapper } from '@/components/layout-wrapper'
 import { Toaster } from 'sonner'
 import ErrorBoundary from '@/components/error-boundary'
 import { GoogleOAuthProviderWrapper } from '@/components/providers/google_oauth_provider'
+import ChatWidget from '@/components/chat/chatWidget'
 import './globals.css'
 
 // ── Fonts ──────────────────────────────────────────────────────
@@ -197,11 +198,10 @@ export default function RootLayout({
           </ErrorBoundary>
         </GoogleOAuthProviderWrapper>
 
-        {process.env.NODE_ENV === 'production' && (
-          <>
-            <Analytics />
-          </>
-        )}
+        {process.env.NODE_ENV === 'production' && <Analytics />}
+
+        <ChatWidget />
+
       </body>
     </html>
   )

@@ -197,8 +197,7 @@ export async function GET(
   const supabase = await getAdmin()
   if (!supabase) return NextResponse.json({ error: 'Database not configured' }, { status: 503 })
 
-  const { data, error } = await supabase
-    .from(config.table)
+  const { data, error } = await (supabase as any).from(config.table)
     .select('*')
     .order(config.order, { ascending: true })
 
@@ -236,7 +235,7 @@ export async function POST(
       )
     }
 
-    const { data, error } = await supabase.from(config.table).insert(payload).select().single()
+    const { data, error } = await (supabase as any).from(config.table).insert(payload).select().single()
 
     if (error) throw error
 
@@ -273,8 +272,7 @@ export async function PUT(
     if (config.fields.code && patch.code) patch.code = String(patch.code).toUpperCase()
     patch.updated_at = new Date().toISOString()
 
-    const { data, error } = await supabase
-      .from(config.table)
+    const { data, error } = await (supabase as any).from(config.table)
       .update(patch)
       .eq('id', id)
       .select()
@@ -308,7 +306,7 @@ export async function DELETE(
   const id = request.nextUrl.searchParams.get('id')
   if (!id) return NextResponse.json({ error: 'id wajib diisi' }, { status: 400 })
 
-  const { error } = await supabase.from(config.table).delete().eq('id', id)
+  const { error } = await (supabase as any).from(config.table).delete().eq('id', id)
 
   if (error) {
     console.error(`[admin/opentrip-content] DELETE ${resource}:`, error.message)

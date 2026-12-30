@@ -5,6 +5,12 @@ import { MapContainer, TileLayer, Marker, Popup, Circle } from "react-leaflet";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 
+// @types/leaflet tidak terpasang (types/external.d.ts mendeklarasikan leaflet sebagai any),
+// sehingga props turunan LeafletOptions pada react-leaflet tidak ter-infer.
+const LeafletMapContainer = MapContainer as React.ComponentType<any>;
+const LeafletTileLayer = TileLayer as React.ComponentType<any>;
+const LeafletCircle = Circle as React.ComponentType<any>;
+
 // Fix for default marker icons in React-Leaflet
 delete (L.Icon.Default.prototype as any)._getIconUrl;
 L.Icon.Default.mergeOptions({
@@ -45,14 +51,14 @@ export function LocationMap({ basecamp, destination, distance, height = "300px" 
 
   return (
     <div className="rounded-xl overflow-hidden border border-slate-200">
-      <MapContainer
+      <LeafletMapContainer
         bounds={bounds}
         boundsOptions={{ padding: [50, 50] }}
         style={{ height, width: "100%" }}
         zoom={12}
         className="z-0"
       >
-        <TileLayer
+        <LeafletTileLayer
           attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
           url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
         />
@@ -82,7 +88,7 @@ export function LocationMap({ basecamp, destination, distance, height = "300px" 
             </Marker>
 
             {/* Circle showing delivery radius (30km) */}
-            <Circle
+            <LeafletCircle
               center={[basecamp.lat, basecamp.lng]}
               radius={30000} // 30km in meters
               pathOptions={{
@@ -94,7 +100,7 @@ export function LocationMap({ basecamp, destination, distance, height = "300px" 
             />
           </>
         )}
-      </MapContainer>
+      </LeafletMapContainer>
     </div>
   );
 }

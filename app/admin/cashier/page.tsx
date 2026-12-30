@@ -153,6 +153,7 @@ function ProductTitleDetail({ item, soldOut }: { item: CatalogItem; soldOut: boo
           .filter(([, v]) => ["string", "number", "boolean"].includes(typeof v))
           .slice(0, 4)
       : [];
+  const specText = typeof item.specifications === "string" ? item.specifications.trim() : "";
 
   return (
     <Popover
@@ -221,6 +222,7 @@ function ProductTitleDetail({ item, soldOut }: { item: CatalogItem; soldOut: boo
           {specEntries.map(([key, value]) => (
             <div key={key} className="flex justify-between gap-3"><dt className="text-stone-400">{key}</dt><dd className="font-medium text-right">{String(value)}</dd></div>
           ))}
+          {specText && <div><dt className="text-stone-400">Spesifikasi</dt><dd className="whitespace-pre-wrap break-words">{specText}</dd></div>}
         </dl>
         {item.description && (
           <p className="mt-2 text-[11px] leading-relaxed text-stone-600 [display:-webkit-box] [-webkit-line-clamp:4] [-webkit-box-orient:vertical] overflow-hidden">{item.description}</p>

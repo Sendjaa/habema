@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createServerSupabaseClient } from '@/lib/supabaseServer'
 import { supabaseAdmin } from '@/lib/supabaseAdmin'
+import { calculateOpenTripDiscount, isOpenTripDiscount } from '@/lib/opentrip-discounts'
 import type { OtBooking, PaginatedResponse } from '@/lib/opentrip-types'
 
 export async function GET(request: NextRequest) {
@@ -83,6 +84,7 @@ export async function POST(request: NextRequest) {
       contact_person_phone,
       meeting_point_id,
       rental_addon_ids,
+      coupon_code,
     } = body
 
     // Validation
@@ -180,8 +182,36 @@ export async function POST(request: NextRequest) {
     const basePrice = Number(trip.final_price) + meetingPointAdjustment
     const subtotal_price = basePrice * total_participants + addonsTotal
     const tax_amount = 0 // Can be calculated based on tax rules
-    const discount_amount = 0
-    const total_price = subtotal_price + tax_amount - discount_amount
+    let discount_amount = 0
+    let discountId: string | undefined
+
+    const normalizedCode = typeof coupon_code === 'string' ? coupon_code.trim() : ''
+    if (normalizedCode) {
+      const { data: coupon, error: couponError } = await supabase
+        .from('discounts')
+        .select('*')
+        .eq('code', normalizedCode)
+        .eq('is_active', true)
+        .maybeSingle()
+
+      if (couponError) throw new Error(couponError.message)
+      if (!coupon || !isOpenTripDiscount(coupon) || subtotal_price < Number(coupon.min_purchase ?? 0)) {
+        return NextResponse.json(
+          { success: false, error: 'Kupon tidak valid atau tidak memenuhi syarat transaksi' },
+          { status: 400 }
+        )
+      }
+
+      discount_amount = calculateOpenTripDiscount(
+        subtotal_price,
+        coupon.discount_type,
+        Number(coupon.discount_value),
+        coupon.max_discount === null ? null : Number(coupon.max_discount),
+      )
+      discountId = coupon.id
+    }
+
+    const total_price = Math.max(0, subtotal_price + tax_amount - discount_amount)
 
     // Generate booking code
     const booking_code = 'OT-' + new Date().toISOString().slice(2, 10).replace(/-/g, '') + '-' + Math.floor(Math.random() * 10000).toString().padStart(4, '0')
@@ -200,6 +230,7 @@ export async function POST(request: NextRequest) {
       subtotal_price,
       tax_amount,
       discount_amount,
+      ...(discountId && { discount_id: discountId }),
       total_price,
       currency: 'IDR',
       booking_status: 'pending',
