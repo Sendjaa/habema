@@ -54,6 +54,9 @@ function initialForm() {
   };
 }
 
+type ActivityForm = ReturnType<typeof initialForm>;
+type ActivityPatch = Partial<Omit<ActivityForm, "is_active"> & { is_active: boolean }>;
+
 export default function ActivityManagement() {
   const [items, setItems] = useState<Activity[]>([]);
   const [loading, setLoading] = useState(true);
@@ -61,7 +64,7 @@ export default function ActivityManagement() {
   const [editing, setEditing] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
-  const form = useRef<Record<string, string>>(initialForm());
+  const [form, setForm] = useState(initialForm);
   const fileInputs = useRef<Record<string, HTMLInputElement | null>>({});
 
   const fetchItems = useCallback(async () => {
@@ -118,7 +121,7 @@ export default function ActivityManagement() {
   }
 
   const handleCreate = async () => {
-    const f = form.current;
+    const f = form;
     if (!f.slug?.trim()) {
       toast.error("Slug wajib diisi");
       return;
@@ -145,7 +148,7 @@ export default function ActivityManagement() {
       const result = await res.json();
       if (!res.ok) throw new Error(result.error || "Gagal membuat kegiatan");
       toast.success(`Kegiatan "${f.label}" dibuat`);
-      form.current = initialForm();
+      setForm(initialForm());
       const input = fileInputs.current["new"];
       if (input) input.value = "";
       setCreating(false);
@@ -157,28 +160,18 @@ export default function ActivityManagement() {
     }
   };
 
-  const handleUpdate = async (id: string) => {
-    const f = form.current;
-    const patch: Record<string, any> = { id };
-    if (f.slug?.trim()) patch.slug = f.slug.trim();
-    if (f.label?.trim()) patch.label = f.label.trim();
-    if (f.blurb !== undefined) patch.blurb = f.blurb.trim() || null;
-    if (f.sections?.trim()) patch.sections = f.sections.trim();
-    if (f.display_order !== undefined) patch.display_order = f.display_order;
-    if (f.is_active !== undefined) patch.is_active = f.is_active;
-
+  const handleUpdate = async (id: string, patch: ActivityPatch) => {
     setBusy(id);
     try {
       const res = await fetch("/api/admin/activities", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(patch),
+        body: JSON.stringify({ id, ...patch }),
       });
       const result = await res.json();
       if (!res.ok) throw new Error(result.error || "Gagal menyimpan perubahan");
       toast.success("Perubahan disimpan");
-      setEditing(null);
-      form.current = initialForm();
+      setEditing((current) => current === id ? null : current);
       await fetchItems();
     } catch (err: any) {
       toast.error(err.message || "Terjadi kesalahan");
@@ -258,9 +251,9 @@ export default function ActivityManagement() {
                   Slug
                 </Label>
                 <Input
-                  value={form.current.slug}
+                  value={form.slug}
                   onChange={(e) =>
-                    (form.current.slug = e.target.value.toLowerCase().replace(/\s+/g, "-"))
+                    setForm({ ...form, slug: e.target.value.toLowerCase().replace(/\s+/g, "-") })
                   }
                   placeholder="camping-keluarga"
                   className="mt-1 h-9 rounded-lg text-xs"
@@ -271,8 +264,8 @@ export default function ActivityManagement() {
                   Label
                 </Label>
                 <Input
-                  value={form.current.label}
-                  onChange={(e) => (form.current.label = e.target.value)}
+                  value={form.label}
+                  onChange={(e) => setForm({ ...form, label: e.target.value })}
                   placeholder="Camping Keluarga"
                   className="mt-1 h-9 rounded-lg text-xs"
                 />
@@ -282,8 +275,8 @@ export default function ActivityManagement() {
                   Blurb
                 </Label>
                 <Input
-                  value={form.current.blurb}
-                  onChange={(e) => (form.current.blurb = e.target.value)}
+                  value={form.blurb}
+                  onChange={(e) => setForm({ ...form, blurb: e.target.value })}
                   placeholder="Deskripsi singkat kegiatan"
                   className="mt-1 h-9 rounded-lg text-xs"
                 />
@@ -293,8 +286,8 @@ export default function ActivityManagement() {
                   Seksi (comma-separated)
                 </Label>
                 <Input
-                  value={form.current.sections}
-                  onChange={(e) => (form.current.sections = e.target.value)}
+                  value={form.sections}
+                  onChange={(e) => setForm({ ...form, sections: e.target.value })}
                   placeholder="gear, products"
                   className="mt-1 h-9 rounded-lg text-xs"
                 />
@@ -305,8 +298,8 @@ export default function ActivityManagement() {
                 </Label>
                 <Input
                   type="number"
-                  value={form.current.display_order}
-                  onChange={(e) => (form.current.display_order = e.target.value)}
+                  value={form.display_order}
+                  onChange={(e) => setForm({ ...form, display_order: e.target.value })}
                   className="mt-1 h-9 rounded-lg text-xs"
                 />
               </div>
@@ -314,10 +307,8 @@ export default function ActivityManagement() {
                 <Label className="text-[10px] text-stone-500 block mb-1 flex items-center gap-1">
                   <input
                     type="checkbox"
-                    checked={form.current.is_active === "true"}
-                    onChange={(e) =>
-                      (form.current.is_active = e.target.checked ? "true" : "false")
-                    }
+                    checked={form.is_active === "true"}
+                    onChange={(e) => setForm({ ...form, is_active: String(e.target.checked) })}
                     className="w-4 h-4 rounded accent-emerald-600"
                   />
                   Aktif
@@ -366,7 +357,7 @@ export default function ActivityManagement() {
                   size="sm"
                   variant="outline"
                   onClick={() => {
-                    form.current = initialForm();
+                    setForm(initialForm());
                     setCreating(false);
                   }}
                   className="h-8 flex-1 rounded-lg border-stone-300 text-stone-700 disabled:bg-stone-300"
@@ -441,10 +432,7 @@ export default function ActivityManagement() {
                         item={item}
                         onSave={handleUpdate}
                         onCancel={() => setEditing(null)}
-                        formRef={form}
-                        fileInputs={fileInputs}
                         busy={busy === item.id}
-                        setBusy={setBusy}
                       />
                     ) : (
                       <div className="flex items-center justify-between gap-2 pt-1">
@@ -453,15 +441,8 @@ export default function ActivityManagement() {
                             <input
                               type="checkbox"
                               checked={item.is_active}
-                              onChange={(e) =>
-                                form.current = {
-                                  ...form.current,
-                                  [item.id]: {
-                                    ...(form.current[item.id] ?? {}),
-                                    is_active: e.target.checked ? "true" : "false",
-                                  },
-                                }
-                              }
+                              disabled={busy !== null}
+                              onChange={(e) => void handleUpdate(item.id, { is_active: e.target.checked })}
                               className="w-4 h-4 rounded accent-emerald-600"
                             />
                             Aktifkan
@@ -471,17 +452,7 @@ export default function ActivityManagement() {
                           <Button
                             size="sm"
                             variant="outline"
-                            onClick={() => {
-                              form.current = {
-                                slug: item.slug,
-                                label: item.label,
-                                blurb: item.blurb ?? "",
-                                sections: item.sections.join(", "),
-                                display_order: String(item.display_order),
-                                is_active: String(item.is_active),
-                              };
-                              setEditing(item.id);
-                            }}
+                            onClick={() => setEditing(item.id)}
                             className="h-8 px-2 text-xs rounded-lg border-stone-300 text-stone-700 disabled:bg-stone-300"
                           >
                             <Edit3 className="w-3.5 h-3.5 mr-1" />
@@ -556,66 +527,32 @@ function EditForm({
   item,
   onSave,
   onCancel,
-  formRef,
-  fileInputs,
   busy,
-  setBusy,
 }: {
   item: Activity;
-  onSave: (id: string) => void;
+  onSave: (id: string, patch: ActivityPatch) => Promise<void>;
   onCancel: () => void;
-  formRef: React.MutableRefObject<Record<string, string>>;
-  fileInputs: React.MutableRefObject<Record<string, HTMLInputElement | null>>;
   busy: boolean;
-  setBusy: (v: string | null) => void;
 }) {
-  const f = formRef.current;
-  if (!f[item.id]) {
-    f[item.id] = {
-      slug: item.slug,
-      label: item.label,
-      blurb: item.blurb ?? "",
-      sections: item.sections.join(", "),
-      display_order: String(item.display_order),
-      is_active: String(item.is_active),
-    };
-  }
+  const [form, setForm] = useState<ActivityForm>(() => ({
+    slug: item.slug,
+    label: item.label,
+    blurb: item.blurb ?? "",
+    sections: item.sections.join(", "),
+    display_order: String(item.display_order),
+    is_active: String(item.is_active),
+  }));
 
-  const handleSave = async () => {
-    const ff = f[item.id];
-    if (!ff.slug?.trim()) {
+  const handleSave = () => {
+    if (!form.slug.trim()) {
       toast.error("Slug wajib diisi");
       return;
     }
-    if (!ff.label?.trim()) {
+    if (!form.label.trim()) {
       toast.error("Label wajib diisi");
       return;
     }
-
-    setBusy(item.id);
-    try {
-      const patch: Record<string, any> = { id: item.id, slug: ff.slug.trim(), label: ff.label.trim() };
-      if (ff.blurb !== undefined) patch.blurb = ff.blurb.trim() || null;
-      if (ff.sections?.trim()) patch.sections = ff.sections.trim();
-      if (ff.display_order !== undefined) patch.display_order = ff.display_order;
-      if (ff.is_active !== undefined) patch.is_active = ff.is_active;
-
-      const res = await fetch("/api/admin/activities", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(patch),
-      });
-      const result = await res.json();
-      if (!res.ok) throw new Error(result.error || "Gagal menyimpan perubahan");
-      toast.success("Perubahan disimpan");
-      onCancel();
-      delete f[item.id];
-      // fetchItems dipanggil di parent lewat onSave
-    } catch (err: any) {
-      toast.error(err.message || "Terjadi kesalahan");
-    } finally {
-      setBusy(null);
-    }
+    void onSave(item.id, { ...form, is_active: form.is_active === "true" });
   };
 
   return (
@@ -625,9 +562,9 @@ function EditForm({
         <div className="col-span-1 sm:col-span-1">
           <Label className="text-[9px] text-stone-500 block mb-1">Slug</Label>
           <Input
-            value={f[item.id].slug}
+            value={form.slug}
             onChange={(e) =>
-              (f[item.id].slug = e.target.value.toLowerCase().replace(/\s+/g, "-"))
+              setForm({ ...form, slug: e.target.value.toLowerCase().replace(/\s+/g, "-") })
             }
             className="mt-1 h-8 rounded-lg text-[10px]"
           />
@@ -635,24 +572,24 @@ function EditForm({
         <div className="col-span-1 sm:col-span-1">
           <Label className="text-[9px] text-stone-500 block mb-1">Label</Label>
           <Input
-            value={f[item.id].label}
-            onChange={(e) => (f[item.id].label = e.target.value)}
+            value={form.label}
+            onChange={(e) => setForm({ ...form, label: e.target.value })}
             className="mt-1 h-8 rounded-lg text-[10px]"
           />
         </div>
         <div className="col-span-1 sm:col-span-1 lg:col-span-2">
           <Label className="text-[9px] text-stone-500 block mb-1">Blurb</Label>
           <Input
-            value={f[item.id].blurb}
-            onChange={(e) => (f[item.id].blurb = e.target.value)}
+            value={form.blurb}
+            onChange={(e) => setForm({ ...form, blurb: e.target.value })}
             className="mt-1 h-8 rounded-lg text-[10px]"
           />
         </div>
         <div className="col-span-1 sm:col-span-1 lg:col-span-1">
           <Label className="text-[9px] text-stone-500 block mb-1">Seksi</Label>
           <Input
-            value={f[item.id].sections}
-            onChange={(e) => (f[item.id].sections = e.target.value)}
+            value={form.sections}
+            onChange={(e) => setForm({ ...form, sections: e.target.value })}
             placeholder="gear, products"
             className="mt-1 h-8 rounded-lg text-[10px]"
           />
@@ -661,8 +598,8 @@ function EditForm({
           <Label className="text-[9px] text-stone-500 block mb-1">Urutan</Label>
           <Input
             type="number"
-            value={f[item.id].display_order}
-            onChange={(e) => (f[item.id].display_order = e.target.value)}
+            value={form.display_order}
+            onChange={(e) => setForm({ ...form, display_order: e.target.value })}
             className="mt-1 h-8 rounded-lg text-[10px]"
           />
         </div>
@@ -670,10 +607,8 @@ function EditForm({
           <Label className="text-[9px] text-stone-500 block mb-1 flex items-center gap-1">
             <input
               type="checkbox"
-              checked={f[item.id].is_active === "true"}
-              onChange={(e) =>
-                (f[item.id].is_active = e.target.checked ? "true" : "false")
-              }
+              checked={form.is_active === "true"}
+              onChange={(e) => setForm({ ...form, is_active: String(e.target.checked) })}
               className="w-4 h-4 rounded accent-emerald-600"
             />
             Aktif

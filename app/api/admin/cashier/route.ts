@@ -61,7 +61,7 @@ export async function GET(request: NextRequest) {
     if (searchParams.get('catalog') === '1') {
       const { data, error } = await supabaseAdmin
         .from('equipment')
-        .select('id, name, image_url, price_per_night, price_per_day, stock_quantity, is_available, is_active, category_id')
+        .select('id, name, brand, description, capacity, weight_kg, dimensions, material, weather_rating, specifications, image_url, price_per_night, price_per_day, stock_quantity, is_available, is_active, category_id')
         .or('is_active.is.null,is_active.eq.true')
         .order('name', { ascending: true })
 
@@ -88,6 +88,14 @@ export async function GET(request: NextRequest) {
       const catalog = (data || []).map((eq: any) => ({
         id: eq.id,
         name: eq.name,
+        brand: eq.brand || null,
+        description: eq.description || null,
+        capacity: eq.capacity || null,
+        weight_kg: eq.weight_kg ?? null,
+        dimensions: eq.dimensions || null,
+        material: eq.material || null,
+        weather_rating: eq.weather_rating || null,
+        specifications: eq.specifications || null,
         category_name: eq.category_id ? categoryNameById.get(eq.category_id) || null : null,
         image_url: eq.image_url,
         unit_price: unitPriceOf(eq),

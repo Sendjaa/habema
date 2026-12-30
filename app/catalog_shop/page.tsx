@@ -19,7 +19,7 @@ import NextImage from "next/image";
 import { motion } from "framer-motion";
 import { useParallax } from "./use-parallax";
 
-export function ShopContent() {
+function ShopContent() {
   const router = useRouter();
   const [products, setProducts] = useState<any[]>([]);
   const [dbCategories, setDbCategories] = useState<{ value: string; label: string }[]>([]);

@@ -41,4 +41,7 @@ if (supabaseUrl && supabasePublicKey) {
   )
 }
 
-export { supabase }
+// Cast ke SupabaseClient<Database> agar caller tidak perlu non-null assertion di 40+ file,
+// sementara di runtime tetap undefined jika env var tidak lengkap di production.
+const exportedSupabase = supabase as SupabaseClient<Database>
+export { exportedSupabase as supabase }

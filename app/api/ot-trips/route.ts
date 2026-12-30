@@ -102,16 +102,21 @@ export async function GET(request: NextRequest) {
 
     if (error) throw new Error(error.message)
 
-    // Fetch meeting points and rental addons for all trips
-    const { data: meetingPoints } = await (supabase as any)
-      .from('ot_meeting_points')
-      .select('*')
-      .eq('is_active', true)
+    const tripIds = (data || []).map((trip: any) => trip.id)
+    const [{ data: meetingPoints }, { data: rentalAddons }] = tripIds.length
+      ? await Promise.all([
+          (supabase as any).from('ot_meeting_points').select('*')
+            .in('trip_id', tripIds).eq('is_active', true).order('sort_order'),
+          (supabase as any).from('ot_rental_addons').select('*')
+            .in('trip_id', tripIds).eq('is_active', true).order('sort_order'),
+        ])
+      : [{ data: [] }, { data: [] }]
 
-    const { data: rentalAddons } = await (supabase as any)
-      .from('ot_rental_addons')
-      .select('*')
-      .eq('is_active', true)
+    const equipmentIds = [...new Set<string>((rentalAddons || []).map((addon: any) => addon.equipment_id))]
+    const { data: rentalEquipment } = equipmentIds.length
+      ? await supabase.from('equipment').select('id, name').in('id', equipmentIds)
+      : { data: [] }
+    const rentalNames = new Map((rentalEquipment || []).map(({ id, name }) => [id, name]))
 
     // Group by trip_id
     const pointsByTrip = (meetingPoints || []).reduce((acc: any, p: any) => {
@@ -122,7 +127,7 @@ export async function GET(request: NextRequest) {
 
     const addonsByTrip = (rentalAddons || []).reduce((acc: any, a: any) => {
       if (!acc[a.trip_id]) acc[a.trip_id] = []
-      acc[a.trip_id].push(a)
+      acc[a.trip_id].push({ ...a, name: rentalNames.get(a.equipment_id) || 'Perlengkapan sewa' })
       return acc
     }, {})
 
