@@ -7,7 +7,7 @@ const globals = require("globals");
 
 module.exports = [
   {
-    ignores: [".next/**", "node_modules/**", "*.config.js", "debug-midtrans.js"],
+    ignores: [".next/**", "node_modules/**", "*.config.js"],
   },
   {
     files: ["**/*.{js,jsx,ts,tsx}"],

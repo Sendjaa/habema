@@ -101,7 +101,6 @@
   },
   "devDependencies": {
     "@next/eslint-plugin-next": "^16.4.5",
-    "@playwright/test": "^1.61.1",
     "@tailwindcss/postcss": "^4.2.0",
     "@types/better-sqlite3": "^9.6.0",
     "@types/midtrans-client": "^1.4.0",
