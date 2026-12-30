@@ -16,6 +16,9 @@ function PaymentFinishContent() {
   const searchParams = useSearchParams()
   const [mounted, setMounted] = useState(false)
   const [status, setStatus] = useState<'loading' | 'success' | 'pending' | 'failed'>('loading')
+  const openTripBookingId = searchParams.get('ot_booking_id')
+  const openTripOrderId = searchParams.get('order_id')
+  const isOpenTrip = Boolean(openTripBookingId || openTripOrderId?.startsWith('OT-'))
 
   useEffect(() => {
     setMounted(true)
@@ -23,6 +26,26 @@ function PaymentFinishContent() {
     const orderId = searchParams.get('order_id')
     const statusCode = searchParams.get('status_code')
     const transactionStatus = searchParams.get('transaction_status')
+
+    if (isOpenTrip) {
+      let cancelled = false
+      const verifyOpenTrip = async () => {
+        const { data, error } = openTripBookingId
+          ? await (supabase as any).from('ot_bookings')
+              .select('booking_status, payment_status').eq('id', openTripBookingId).maybeSingle()
+          : await (supabase as any).from('ot_payments')
+              .select('status, booking:ot_bookings(booking_status)').eq('transaction_id', orderId).maybeSingle()
+
+        if (cancelled) return
+        const bookingStatus = openTripBookingId ? data?.booking_status : data?.booking?.booking_status
+        const verified = openTripBookingId ? data?.payment_status === 'paid' : data?.status === 'completed'
+        if (verified && ['confirmed', 'completed'].includes(bookingStatus)) setStatus('success')
+        else if (!error && (!data || ['failed', 'expired', 'cancelled', 'refunded'].includes(data.status))) setStatus('failed')
+        else setStatus('pending')
+      }
+      const timer = setTimeout(verifyOpenTrip, 1500)
+      return () => { cancelled = true; clearTimeout(timer) }
+    }
 
     console.log('Payment result:', { orderId, statusCode, transactionStatus })
 
@@ -83,7 +106,7 @@ function PaymentFinishContent() {
     // Tunggu sebentar untuk beri waktu webhook diproses
     const timer = setTimeout(verifyPayment, 1500)
     return () => clearTimeout(timer)
-  }, [searchParams, router])
+  }, [searchParams, router, isOpenTrip, openTripBookingId])
 
   if (!mounted) {
     return (
@@ -134,9 +157,9 @@ function PaymentFinishContent() {
               </div>
 
               <div className="space-y-3">
-                <Link href="/order-confirmation">
+                <Link href={isOpenTrip ? '/account/opentrips' : '/order-confirmation'}>
                   <Button className="w-full bg-emerald-700 hover:bg-emerald-800 text-white">
-                    Lihat Konfirmasi Pesanan
+                    {isOpenTrip ? 'Lihat Booking Open Trip' : 'Lihat Konfirmasi Pesanan'}
                   </Button>
                 </Link>
 
@@ -205,7 +228,7 @@ function PaymentFinishContent() {
               </div>
 
               <div className="space-y-3">
-                <Link href="/payment">
+                <Link href={isOpenTrip ? '/account/opentrips' : '/payment'}>
                   <Button className="w-full bg-emerald-700 hover:bg-emerald-800 text-white">
                     Coba Pembayaran Lagi
                   </Button>

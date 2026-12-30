@@ -114,6 +114,7 @@ export async function createMidtransTransaction(
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Unknown error',
+      httpStatusCode: (error as { httpStatusCode?: number } | null)?.httpStatusCode,
     }
   }
 }

@@ -1,6 +1,7 @@
  
 import { NextRequest, NextResponse } from 'next/server'
 import { createServerSupabaseClient } from '@/lib/supabaseServer'
+import { supabaseAdmin } from '@/lib/supabaseAdmin'
 import type { OtTripFilters } from '@/lib/opentrip-types'
 
 export async function GET(request: NextRequest) {
@@ -128,15 +129,17 @@ export async function GET(request: NextRequest) {
     // Calculate available slots using DB function
     const availableSlotsMap: Record<string, number> = {}
     for (const trip of (data || [])) {
-      const { data: slotsData } = await (supabase as any)
+      const { data: availableSlots, error: slotsError } = await (supabaseAdmin as any)
         .rpc('count_available_slots', { p_trip_id: trip.id })
-        .single()
-      availableSlotsMap[trip.id] = slotsData?.count_available_slots ?? 0
+      if (slotsError || !Number.isInteger(availableSlots)) {
+        throw new Error(slotsError?.message || 'Respons kuota trip tidak valid')
+      }
+      availableSlotsMap[trip.id] = availableSlots
     }
 
     // Transform data to include computed fields
     const tripsWithMeta = (data || []).map((trip: any) => {
-      const availableSlots = availableSlotsMap[trip.id] ?? trip.max_participants - trip.current_participants
+      const availableSlots = availableSlotsMap[trip.id]
       const bookedPct = trip.max_participants > 0 
         ? (trip.current_participants / trip.max_participants) * 100 
         : 0
