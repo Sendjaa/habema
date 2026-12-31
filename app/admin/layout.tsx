@@ -16,6 +16,7 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [hasSession, setHasSession] = useState(false);
   const [adminSession, setAdminSession] = useState<{
     role?: string;
     branchId?: string | null;
@@ -76,13 +77,22 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const client = supabase;
-    if (!client || pathname === "/admin/login") return;
+    if (!client || pathname === "/admin/login") {
+      setHasSession(false);
+      return;
+    }
+    let active = true;
 
     const loadAdminSession = async () => {
       try {
-        const { data: { user } } = await client.auth.getUser();
+        const { data: { user }, error } = await client.auth.getUser();
+        if (!active) return;
+        setHasSession(Boolean(user));
         if (!user) {
           setAdminSession(null);
+          if (!error || error.name === "AuthSessionMissingError" || error.status === 401 || error.status === 403) {
+            router.replace("/admin/login");
+          }
           return;
         }
 
@@ -92,6 +102,7 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
           .eq("id", user.id)
           .maybeSingle();
 
+        if (!active) return;
         if (!profile) {
           setAdminSession(null);
           return;
@@ -107,12 +118,13 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
           branchName: branch?.name ?? undefined,
         });
       } catch {
-        setAdminSession(null);
+        if (active) setAdminSession(null);
       }
     };
 
     loadAdminSession();
-  }, [pathname]);
+    return () => { active = false; };
+  }, [pathname, router]);
 
   const isActive = (href: string) => {
     if (href === "/admin") return pathname === "/admin";
@@ -246,7 +258,7 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
               </span>
             </div>
             <div className="ml-auto">
-              <NotificationsPanel />
+              {hasSession && <NotificationsPanel />}
             </div>
           </div>
         </header>

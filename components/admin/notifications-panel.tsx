@@ -65,6 +65,12 @@ export function NotificationsPanel() {
     firstLoad.current = false;
   }, []);
 
+  const sessionExpired = useCallback((response: Response) => {
+    if (response.status !== 401) return false;
+    if (mounted.current) router.replace("/admin/login");
+    return true;
+  }, [router]);
+
   const fetchNotifications = useCallback(async (silent = false) => {
     // Jangan tumpuk request: polling 30 dtk + refetch realtime/focus bisa
     // berbarengan, apalagi saat dev server (Turbopack) sedang recompile.
@@ -78,6 +84,7 @@ export function NotificationsPanel() {
         signal: ctrl.signal,
         cache: "no-store",
       });
+      if (sessionExpired(res)) return;
       const result = await res.json().catch(() => ({}));
       if (!res.ok || !result.success) throw new Error(result?.error || `HTTP ${res.status}`);
       failures.current = 0;
@@ -104,7 +111,7 @@ export function NotificationsPanel() {
       inFlight.current = false;
       if (!silent && mounted.current) setLoading(false);
     }
-  }, [applyPayload]);
+  }, [applyPayload, sessionExpired]);
 
   useEffect(() => {
     fetchNotifications();
@@ -174,11 +181,13 @@ export function NotificationsPanel() {
     );
     setUnreadCount(prev => Math.max(0, prev - 1));
     try {
-      await fetch("/api/admin/notifications", {
+      const response = await fetch("/api/admin/notifications", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id: notificationId }),
       });
+      if (sessionExpired(response)) return;
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
     } catch (error) {
       if (!isNetworkError(error)) console.error("[notifications] mark read failed:", error);
     }
@@ -195,11 +204,13 @@ export function NotificationsPanel() {
     );
     setUnreadCount(0);
     try {
-      await fetch("/api/admin/notifications", {
+      const response = await fetch("/api/admin/notifications", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({}),
       });
+      if (sessionExpired(response)) return;
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
       toast.success("Semua notifikasi ditandai sebagai dibaca");
     } catch (error) {
       if (!isNetworkError(error)) console.error("[notifications] mark all failed:", error);

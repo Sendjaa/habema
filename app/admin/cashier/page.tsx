@@ -797,8 +797,8 @@ export default function CashierPage() {
                         const qty = cart[item.id] || 0;
                         const soldOut = !item.is_available;
                         return (
-                          <li key={item.id} className="rounded-lg border border-stone-100 px-3 py-3 flex items-center gap-3">
-                            <div className="flex-1 min-w-0">
+                          <li key={item.id} className="min-w-0 rounded-lg border border-stone-100 px-3 py-3 flex flex-wrap items-center justify-between gap-2">
+                            <div className="min-w-0 basis-full">
                               <ProductTitleDetail item={item} soldOut={soldOut} />
                               <p className="text-xs text-stone-500">{formatRp(item.unit_price)} / malam</p>
                             </div>
